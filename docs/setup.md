@@ -158,12 +158,12 @@ Leave out `BQ_DATASET` to build into `games_kpi_dev` instead, which is the safe 
    anyone `ACCESS_JSON` allows.
 4. Send the game team the [integration guide](integration-guide.md) and check their Integration tab.
 
-## 7. Revenue from Google Play and AdMob
+## 7. Revenue from Google Play, the App Store and AdMob
 
 Games with `iap_source: play_reports` or `ad_revenue_source: admob_api` take their revenue from the
-stores, not from events. Before each build, `scripts/load_revenue.py` loads Google Play's sales
-reports and AdMob's mediation report into `src_play_sales` and `src_admob_daily`, and dbt matches the rows
-to games by `package_name`. Set each source up once; that covers every game in the account.
+stores, not from events. Before each build, `scripts/load_revenue.py` loads Google Play's and the App Store's
+sales reports and AdMob's mediation report into `src_play_sales`, `src_appstore_sales` and `src_admob_daily`,
+and dbt matches the rows to games by `package_name` (and `extra_package_names`). Set each source up once; that covers every game in the account.
 
 These are account totals with no player id. On the dashboard they show under the UA source
 `unattributed`, so a UA source filter leaves them out. They are also missing from cohort LTV and payer counts.
@@ -180,6 +180,25 @@ The job reads `sales/salesreport_YYYYMM.zip` (estimated sales, updated daily): r
 since license testers are never charged. It converts each order's buyer currency to USD at that day's rate
 (from the free currency-api dataset), books refunds as negative, and counts the item price without tax
 as gross. Net applies `store_fee`.
+
+**App Store (iOS in-app purchases)**
+
+`iap_source: play_reports` takes in-app purchases from both stores. An iOS game's App Store rows are
+matched by its App Store id (the number in its apps.apple.com link) or its iOS bundle id, listed as
+`package_name` or in `extra_package_names`. Listing the App Store id is the safe choice.
+
+1. App Store Connect → Users and Access → Integrations → **App Store Connect API** → Team Keys →
+   generate a key with the **Sales** role (Finance or Admin also work). Download the `.p8` file (Apple
+   lets you download it once) and note the **Key ID** and the **Issuer ID** shown above the list.
+2. App Store Connect → Sales and Trends (or Payments and Financial Reports): the **vendor number** is
+   shown in the top-left menu (a number like 8xxxxxxx).
+3. On the `kpi-models` service set `APPSTORE_KEY_ID`, `APPSTORE_ISSUER_ID`, `APPSTORE_VENDOR_NUMBER` and
+   `APPSTORE_PRIVATE_KEY` (the whole `.p8` text, including the BEGIN/END lines, or base64 of the file).
+
+The job reads the daily summary sales reports: the first run loads the last 365 days (all Apple keeps),
+later runs reload the last 7. Days are Apple's report days (Pacific Time). Gross is the customer price
+with tax, net is Apple's developer proceeds (after commission and tax), both converted to USD at that
+day's rate; refunds are negative. Purchases made in the sandbox or TestFlight never appear.
 
 **AdMob**
 

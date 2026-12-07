@@ -7,6 +7,8 @@ sources:
     tables:
       - name: src_play_sales
         description: Google Play estimated sales report rows (one per order or refund), USD-converted.
+      - name: src_appstore_sales
+        description: App Store Connect daily summary sales report rows (downloads and in-app purchases), USD-converted, with the App Store id of each row's app.
       - name: src_admob_daily
         description: AdMob mediation report per day, app, country, format, platform and ad source (USD).
       # Written by scripts/load_history.py: daily totals from before a game's BigQuery export.

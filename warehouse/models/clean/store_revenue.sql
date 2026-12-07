@@ -1,10 +1,13 @@
 {#-
   Store revenue per game, day, platform, country, type (iap | ad), ad format, ad source and product,
-  from Google Play's sales reports and AdMob's mediation report (scripts/load_revenue.py). Only
-  games whose config says iap_source: play_reports or ad_revenue_source: admob_api are included,
-  matched by package_name (and extra_package_names, e.g. the game's iOS App Store id in AdMob).
+  from Google Play's and the App Store's sales reports and AdMob's mediation report
+  (scripts/load_revenue.py). Only games whose config says iap_source: play_reports or
+  ad_revenue_source: admob_api are included, matched by package_name (and extra_package_names,
+  e.g. the game's iOS App Store id). App Store rows match a game when its package_name or one of
+  its extra_package_names is the app's App Store id or its iOS bundle id.
 
-  Play days are in the game's timezone. AdMob days are in the AdMob account's time zone (the API
+  Play days are in the game's timezone. App Store days are Apple's report days (Pacific Time);
+  gross is the customer price with tax and net is Apple's developer proceeds, both in USD. AdMob days are in the AdMob account's time zone (the API
   reports whole days only).
   These are account totals with no player id: kpi_daily adds them with ua_source 'unattributed'.
 -#}
@@ -61,6 +64,29 @@ play as (
   join play_games as g using (package_name)
 ),
 
+appstore as (
+  select
+    g.game_id,
+    s.report_date as revenue_date,
+    'ios' as platform,
+    s.country_code,
+    'iap' as revenue_type,
+    cast(null as string) as ad_format,
+    cast(null as string) as ad_source,
+    coalesce(nullif(s.title, ''), s.sku) as product_id,
+    coalesce(s.gross_usd, 0) as gross_usd,
+    coalesce(s.net_usd, 0) as net_usd,
+    cast(greatest(s.units, 0) as int64) as orders,
+    cast(greatest(-s.units, 0) as int64) as refunds,
+    0 as impressions
+  from {{ source('store', 'src_appstore_sales') }} as s
+  -- One row per game even when both its bundle id and its App Store id are listed.
+  join (select game_id, array_agg(distinct package_name) as ids from play_games group by game_id) as g
+    on s.app_apple_id in unnest(g.ids) or s.bundle_id in unnest(g.ids)
+  -- In-app purchases only (IA1, IA9, IAY and their Mac forms, FI1); IA3 restores carry no money.
+  where (starts_with(s.product_type, 'IA') or s.product_type = 'FI1') and s.product_type != 'IA3'
+),
+
 admob as (
   select
     g.game_id,
@@ -82,6 +108,8 @@ admob as (
 
 unioned as (
   select * from play
+  union all
+  select * from appstore
   union all
   select * from admob
 )

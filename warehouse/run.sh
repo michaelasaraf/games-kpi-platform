@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Entry point for the Railway cron service: builds all KPI models.
 # Needs GCP_PROJECT and GCP_SA_KEY_JSON (the service account key: JSON text, or base64 of the key file).
-# Optional: PLAY_REPORTS_BUCKET and ADMOB_CLIENT_ID / ADMOB_CLIENT_SECRET / ADMOB_REFRESH_TOKEN (store revenue),
+# Optional: PLAY_REPORTS_BUCKET, ADMOB_CLIENT_ID / ADMOB_CLIENT_SECRET / ADMOB_REFRESH_TOKEN and
+# APPSTORE_KEY_ID / APPSTORE_ISSUER_ID / APPSTORE_PRIVATE_KEY / APPSTORE_VENDOR_NUMBER (store revenue),
 # META_ACCESS_TOKEN and META_AD_ACCOUNT_IDS (UA spend from Meta Ads), META_REFERRER_KEYS (Meta campaign per player).
 set -eu
 : "${GCP_PROJECT:?set GCP_PROJECT}"
@@ -13,7 +14,7 @@ export GCP_KEYFILE="${GCP_KEYFILE:-/tmp/gcp-sa.json}"
 export DBT_SEND_ANONYMOUS_USAGE_STATS=false
 cd "$(dirname "$0")"
 python scripts/write_keyfile.py "$GCP_KEYFILE"
-# Store revenue (Google Play, AdMob). A failure is logged and the build still runs on the last good load.
+# Store revenue (Google Play, App Store, AdMob). A failure is logged and the build still runs on the last good load.
 timeout 20m python scripts/load_revenue.py || echo "load_revenue failed: building with the last good revenue load"
 # UA spend (Meta Ads). Same rule.
 timeout 10m python scripts/load_ua_costs.py || echo "load_ua_costs failed: building with the last good spend load"

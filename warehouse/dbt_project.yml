@@ -124,6 +124,27 @@ vars:
           fleet_introduced, openMarket, second_vehicle_purchased, compareVehicles, vehicle_upgraded,
           idle_vehicle_sent, empireGrowing, hub_upgrade_started, speedUp, tutorial_completed]
 
+    # Lost Treasure: Gold Miner. Unity, built on the Games SDK (AdMob + Firebase + KPI wrapper 0.2.0).
+    # Same id on both stores: Android com.tycoonstylegames.losttreasure, iOS bundle of the same name,
+    # App Store id 6842599236. Firebase project lost-treasures-397fb (Android app only as of 2026-12-07).
+    # analytics_dataset is left out until the BigQuery export exists: until then the game shows store
+    # revenue only. App Store IAP has no loader yet; the App Store id below is how it will be matched.
+    - game_id: lost_treasure
+      name: "Lost Treasure: Gold Miner"
+      engine: unity
+      firebase_project: lost-treasures-397fb
+      timezone: UTC
+      package_name: com.tycoonstylegames.losttreasure
+      extra_package_names: ["6842599236"]   # iOS App Store id
+      iap_source: play_reports
+      ad_revenue_source: admob_api
+      # The Games SDK sends ad_impression for every paid ad (with placement), so per-player ad revenue
+      # comes from it, as for Gem Mine.
+      player_ad_revenue_source: wrapper
+      store_fee: 0.15
+      d1_target: 0.40
+      d7_target: 0.15
+
     # Business Empire: World Tycoon. Flutter, Android + iOS (same Firebase project), AdMob, Google Play /
     # App Store IAP, Tenjin + Meta. On the App Store and in AdMob the iOS app is "Global Property Tycoon".
     # Revenue comes from Google Play's sales reports and the AdMob API (Firebase has no revenue events for it).

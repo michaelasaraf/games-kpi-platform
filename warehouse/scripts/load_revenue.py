@@ -43,7 +43,7 @@ from google.oauth2 import service_account
 PLAY_TABLE = "src_play_sales"
 ADMOB_TABLE = "src_admob_daily"
 APPSTORE_TABLE = "src_appstore_sales"
-APPSTORE_BACKFILL_DAYS = 365  # Apple keeps daily reports for a year.
+APPSTORE_BACKFILL_DAYS = 363  # Apple keeps daily reports for 365 days (counted in Pacific Time); stay inside it.
 APPSTORE_LOOKBACK_DAYS = 7
 ADMOB_BACKFILL_DAYS = 365
 ADMOB_LOOKBACK_DAYS = 7  # AdMob finalises estimated earnings over a few days.
@@ -424,6 +424,8 @@ class AppStoreClient:
                 return (gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body).decode("utf-8-sig")
             if r.status_code == 404:
                 self.version = v
+                return None
+            if r.status_code == 410:  # older than Apple keeps (365 days): nothing to load
                 return None
             if r.status_code == 400 and not self.version and v != versions[-1]:
                 continue

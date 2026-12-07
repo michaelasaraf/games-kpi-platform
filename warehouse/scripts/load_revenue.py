@@ -1,4 +1,4 @@
-"""Loads store revenue into BigQuery before the dbt build: Google Play sales and AdMob earnings.
+"""Loads store revenue into BigQuery before the dbt build: Google Play and App Store sales, AdMob earnings.
 
 These are the money totals the dashboard reports for games whose dbt_project.yml entry says
 iap_source: play_reports or ad_revenue_source: admob_api. They cover every game in the developer
@@ -9,6 +9,11 @@ and AdMob accounts; dbt picks each game's rows by its package_name.
                (gs://pubsite_prod_...) and the service account invited in Play Console with
                "View app information and download bulk reports" and "View financial data".
                Amounts are in the buyer's currency; they are converted to USD with that day's rate.
+  App Store    App Store Connect's daily summary sales reports (Sales and Trends API). Needs an
+               App Store Connect API key with the Sales and Reports (or Finance) role:
+               APPSTORE_KEY_ID, APPSTORE_ISSUER_ID, APPSTORE_PRIVATE_KEY (the .p8 file's text, or
+               base64 of it) and APPSTORE_VENDOR_NUMBER. Customer price and proceeds are converted
+               to USD with that day's rate. Days are Apple's report days (Pacific Time).
   AdMob        The AdMob API mediation report (every ad source, earnings in USD). The API only
                accepts a user's OAuth sign-in: needs ADMOB_CLIENT_ID, ADMOB_CLIENT_SECRET and
                ADMOB_REFRESH_TOKEN (see docs/setup.md, "Revenue from Google Play and AdMob").
@@ -22,10 +27,12 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import gzip
 import io
 import os
 import re
 import sys
+import time
 import traceback
 import zipfile
 
@@ -35,6 +42,9 @@ from google.oauth2 import service_account
 
 PLAY_TABLE = "src_play_sales"
 ADMOB_TABLE = "src_admob_daily"
+APPSTORE_TABLE = "src_appstore_sales"
+APPSTORE_BACKFILL_DAYS = 365  # Apple keeps daily reports for a year.
+APPSTORE_LOOKBACK_DAYS = 7
 ADMOB_BACKFILL_DAYS = 365
 ADMOB_LOOKBACK_DAYS = 7  # AdMob finalises estimated earnings over a few days.
 
@@ -69,6 +79,30 @@ ADMOB_SCHEMA = [
     bigquery.SchemaField("earnings_usd", "FLOAT"),
     bigquery.SchemaField("impressions", "INTEGER"),
     bigquery.SchemaField("clicks", "INTEGER"),
+    bigquery.SchemaField("loaded_at", "TIMESTAMP"),
+]
+
+
+APPSTORE_SCHEMA = [
+    bigquery.SchemaField("report_date", "DATE", description="Apple's report day (Pacific Time)"),
+    bigquery.SchemaField("product_type", "STRING", description="Product Type Identifier: IA1, IAY, ... for in-app purchases; 1, 1F, 7 ... for downloads"),
+    bigquery.SchemaField("sku", "STRING"),
+    bigquery.SchemaField("parent_sku", "STRING", description="for in-app purchases: the SKU of the app"),
+    bigquery.SchemaField("title", "STRING", description="app name, or the product id for in-app purchases"),
+    bigquery.SchemaField("apple_id", "STRING", description="Apple Identifier of the row's item (app or in-app purchase)"),
+    bigquery.SchemaField("app_apple_id", "STRING", description="Apple id of the app the row belongs to (the App Store id)"),
+    bigquery.SchemaField("bundle_id", "STRING", description="bundle id of that app, when the API key may list apps"),
+    bigquery.SchemaField("units", "FLOAT", description="negative for refunds"),
+    bigquery.SchemaField("customer_price", "FLOAT", description="per unit, with taxes, in customer_currency"),
+    bigquery.SchemaField("customer_currency", "STRING"),
+    bigquery.SchemaField("proceeds", "FLOAT", description="developer proceeds per unit, in proceeds_currency"),
+    bigquery.SchemaField("proceeds_currency", "STRING"),
+    bigquery.SchemaField("country_code", "STRING"),
+    bigquery.SchemaField("device", "STRING"),
+    bigquery.SchemaField("subscription", "STRING"),
+    bigquery.SchemaField("promo_code", "STRING"),
+    bigquery.SchemaField("gross_usd", "FLOAT", description="units x customer price in USD; negative for refunds"),
+    bigquery.SchemaField("net_usd", "FLOAT", description="units x proceeds in USD; negative for refunds"),
     bigquery.SchemaField("loaded_at", "TIMESTAMP"),
 ]
 
@@ -308,6 +342,200 @@ def load_admob(bq: bigquery.Client, dataset: str) -> None:
     log(f"admob {start}..{end}: {len(rows)} rows from {len(accounts)} account(s)")
 
 
+# --- App Store ------------------------------------------------------------------------------
+
+ASC_API = "https://api.appstoreconnect.apple.com/v1"
+ASC_REPORT_VERSIONS = ("1_3", "1_1", "1_0")  # newest first; the API answers 400 to a version it lacks
+ASC_IAP_TYPES = ("IA1", "IA1-M", "IA9", "IA9-M", "IAY", "IAY-M", "FI1")
+
+
+def appstore_private_key() -> str:
+    raw = os.environ["APPSTORE_PRIVATE_KEY"].strip()
+    if "BEGIN" not in raw:
+        import base64
+        raw = base64.b64decode(raw).decode()
+    return raw.replace("\\n", "\n")
+
+
+class AppStoreClient:
+    """App Store Connect API with a short-lived ES256 token (Apple allows at most 20 minutes)."""
+
+    def __init__(self) -> None:
+        import jwt  # PyJWT, only needed when the App Store source is set up
+        self._jwt = jwt
+        self.key_id = os.environ["APPSTORE_KEY_ID"].strip()
+        self.issuer = os.environ["APPSTORE_ISSUER_ID"].strip()
+        self.key = appstore_private_key()
+        self.vendor = os.environ["APPSTORE_VENDOR_NUMBER"].strip()
+        self._token, self._token_at = "", 0.0
+        self.version: str | None = None
+
+    def _auth(self) -> dict:
+        if time.time() - self._token_at > 15 * 60:
+            now = int(time.time())
+            self._token = self._jwt.encode(
+                {"iss": self.issuer, "iat": now, "exp": now + 19 * 60, "aud": "appstoreconnect-v1"},
+                self.key, algorithm="ES256", headers={"kid": self.key_id, "typ": "JWT"})
+            self._token_at = time.time()
+        return {"Authorization": f"Bearer {self._token}"}
+
+    def get(self, path: str, params: dict, accept: str = "application/json") -> requests.Response:
+        for attempt in range(5):
+            r = requests.get(f"{ASC_API}/{path}", params=params, timeout=120, headers={**self._auth(), "Accept": accept})
+            if r.status_code == 429 or r.status_code >= 500:
+                time.sleep(5 * (attempt + 1))
+                continue
+            return r
+        return r
+
+    def apps(self) -> dict[str, dict]:
+        """App SKU -> {id, bundle_id}. Optional: a Sales-only key may not list apps."""
+        out, params = {}, {"fields[apps]": "bundleId,sku,name", "limit": 200}
+        path = "apps"
+        while path:
+            r = self.get(path, params)
+            if r.status_code != 200:
+                log(f"appstore: could not list apps ({r.status_code}); matching by App Store id only")
+                return out
+            body = r.json()
+            for a in body.get("data", []):
+                attrs = a.get("attributes", {})
+                if attrs.get("sku"):
+                    out[attrs["sku"]] = {"id": a["id"], "bundle_id": attrs.get("bundleId")}
+            nxt = body.get("links", {}).get("next")
+            path, params = (nxt.split(f"{ASC_API}/", 1)[1], {}) if nxt else ("", {})
+        return out
+
+    def daily_sales(self, day: dt.date) -> str | None:
+        """The day's summary sales report as TSV text, or None when Apple has none (no sales, or not out yet)."""
+        versions = [self.version] if self.version else list(ASC_REPORT_VERSIONS)
+        for v in versions:
+            r = self.get("salesReports", {
+                "filter[frequency]": "DAILY",
+                "filter[reportType]": "SALES",
+                "filter[reportSubType]": "SUMMARY",
+                "filter[vendorNumber]": self.vendor,
+                "filter[reportDate]": day.isoformat(),
+                "filter[version]": v,
+            }, accept="application/a-gzip")
+            if r.status_code == 200:
+                self.version = v
+                body = r.content
+                return (gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body).decode("utf-8-sig")
+            if r.status_code == 404:
+                self.version = v
+                return None
+            if r.status_code == 400 and not self.version and v != versions[-1]:
+                continue
+            raise RuntimeError(f"App Store sales report {day} failed ({r.status_code}): {r.text[:300]}")
+        return None
+
+
+def parse_appstore_report(day: dt.date, text: str, fx: Fx, now: str) -> list[dict]:
+    rows = []
+    for r in csv.DictReader(io.StringIO(text), delimiter="\t"):
+        def col(*names: str) -> str:
+            for n in names:
+                if r.get(n) is not None:
+                    return r[n].strip()
+            return ""
+        ptype = col("Product Type Identifier")
+        if not ptype:
+            continue
+        units = number(col("Units")) or 0.0
+        price = number(col("Customer Price")) or 0.0
+        proceeds = number(col("Developer Proceeds", "Developer Proceeds (per unit)")) or 0.0
+        ccur, pcur = col("Customer Currency"), col("Currency of Proceeds")
+        # Refunds have negative units (and sometimes a negative price too): book them negative once.
+        sign = -1 if units < 0 or price < 0 else 1
+        crate = fx.per_usd(ccur, day) if ccur else None
+        prate = fx.per_usd(pcur, day) if pcur else None
+        gross = sign * abs(units) * abs(price) / crate if crate else (0.0 if price == 0 else None)
+        net = sign * abs(units) * abs(proceeds) / prate if prate else (0.0 if proceeds == 0 else None)
+        begin = col("Begin Date")
+        try:
+            rdate = dt.datetime.strptime(begin, "%m/%d/%Y").date() if begin else day
+        except ValueError:
+            rdate = day
+        rows.append({
+            "report_date": rdate.isoformat(),
+            "product_type": ptype,
+            "sku": col("SKU"),
+            "parent_sku": col("Parent Identifier"),
+            "title": col("Title"),
+            "apple_id": col("Apple Identifier"),
+            "app_apple_id": None,
+            "bundle_id": None,
+            "units": units,
+            "customer_price": price,
+            "customer_currency": ccur,
+            "proceeds": proceeds,
+            "proceeds_currency": pcur,
+            "country_code": col("Country Code").upper() or None,
+            "device": col("Device") or None,
+            "subscription": col("Subscription") or None,
+            "promo_code": col("Promo Code") or None,
+            "gross_usd": gross,
+            "net_usd": net,
+            "loaded_at": now,
+        })
+    return rows
+
+
+def is_iap(product_type: str) -> bool:
+    return product_type in ASC_IAP_TYPES or product_type.startswith("IA")
+
+
+def resolve_apps(rows: list[dict], apps: dict[str, dict]) -> None:
+    """Fills app_apple_id / bundle_id. In-app purchase rows name their app only by its SKU (Parent
+    Identifier); app rows carry the app's own Apple id, which maps SKU -> App Store id."""
+    sku_to_id = {sku: a["id"] for sku, a in apps.items()}
+    for r in rows:
+        if not is_iap(r["product_type"]) and r["sku"] and r["apple_id"]:
+            sku_to_id.setdefault(r["sku"], r["apple_id"])
+    id_to_bundle = {a["id"]: a.get("bundle_id") for a in apps.values()}
+    for r in rows:
+        app_id = sku_to_id.get(r["parent_sku"]) if is_iap(r["product_type"]) else (r["apple_id"] or sku_to_id.get(r["sku"]))
+        r["app_apple_id"] = app_id
+        r["bundle_id"] = id_to_bundle.get(app_id) if app_id else None
+
+
+def load_appstore(bq: bigquery.Client, dataset: str) -> None:
+    table_id = ensure_table(bq, dataset, APPSTORE_TABLE, APPSTORE_SCHEMA, "report_date")
+    client = AppStoreClient()
+    apps = client.apps()
+    # SKU -> App Store id from earlier loads, for days whose report has purchases but no download row.
+    for x in bq.query(f"""select sku, any_value(apple_id) as id, any_value(bundle_id) as b from `{table_id}`
+                          where not starts_with(product_type, 'IA') and product_type != 'FI1'
+                            and sku != '' and apple_id != '' group by sku""").result():
+        apps.setdefault(x.sku, {"id": x.id, "bundle_id": x.b})
+    loaded = [x.d for x in bq.query(f"select max(report_date) as d from `{table_id}`").result()][0]
+    end = dt.date.today() - dt.timedelta(days=1)
+    start = end - dt.timedelta(days=APPSTORE_LOOKBACK_DAYS if loaded else APPSTORE_BACKFILL_DAYS)
+    fx = Fx()
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    rows: list[dict] = []
+    day, days_with_data = start, 0
+    while day <= end:
+        text = client.daily_sales(day)
+        if text:
+            got = parse_appstore_report(day, text, fx, now)
+            days_with_data += 1 if got else 0
+            rows.extend(got)
+        day += dt.timedelta(days=1)
+    resolve_apps(rows, apps)
+    unmatched = sum(1 for r in rows if is_iap(r["product_type"]) and not r["app_apple_id"])
+    if unmatched:
+        log(f"appstore: {unmatched} in-app purchase rows name an app SKU with no known App Store id")
+    missing = sum(1 for r in rows if r["gross_usd"] is None or r["net_usd"] is None)
+    if missing:
+        log(f"appstore: {missing} of {len(rows)} rows have no USD rate; they count as 0")
+    replace_rows(bq, table_id, APPSTORE_SCHEMA, "report_date between @s and @e",
+                 [bigquery.ScalarQueryParameter("s", "DATE", start), bigquery.ScalarQueryParameter("e", "DATE", end)], rows)
+    iap = sum((r["gross_usd"] or 0) for r in rows if is_iap(r["product_type"]))
+    log(f"appstore {start}..{end}: {len(rows)} rows on {days_with_data} day(s), in-app gross ${iap:,.2f} (report version {client.version})")
+
+
 # --- main -----------------------------------------------------------------------------------
 
 
@@ -323,6 +551,7 @@ def main() -> int:
     # The tables always exist, so the dbt models compile before either source is set up.
     ensure_table(bq, dataset, PLAY_TABLE, PLAY_SCHEMA, "charged_ts")
     ensure_table(bq, dataset, ADMOB_TABLE, ADMOB_SCHEMA, "report_date")
+    ensure_table(bq, dataset, APPSTORE_TABLE, APPSTORE_SCHEMA, "report_date")
 
     failed = False
     if os.environ.get("PLAY_REPORTS_BUCKET"):
@@ -341,6 +570,15 @@ def main() -> int:
             log("admob: FAILED\n" + traceback.format_exc())
     else:
         log("admob: skipped, ADMOB_CLIENT_ID / ADMOB_CLIENT_SECRET / ADMOB_REFRESH_TOKEN are not set")
+    asc_keys = ("APPSTORE_KEY_ID", "APPSTORE_ISSUER_ID", "APPSTORE_PRIVATE_KEY", "APPSTORE_VENDOR_NUMBER")
+    if all(os.environ.get(k) for k in asc_keys):
+        try:
+            load_appstore(bq, dataset)
+        except Exception:  # noqa: BLE001
+            failed = True
+            log("appstore: FAILED\n" + traceback.format_exc())
+    else:
+        log("appstore: skipped, " + " / ".join(asc_keys) + " are not set")
     return 1 if failed else 0
 
 

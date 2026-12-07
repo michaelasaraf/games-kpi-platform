@@ -46,7 +46,8 @@ vars:
   #   timezone           IANA timezone that defines the game's "day"
   #   package_name       store package id (com.studio.game); needed for play_reports and admob_api
   #   iap_source         wrapper (our iap_purchase event) | firebase_auto (Firebase in_app_purchase)
-  #                      | play_reports (Google Play sales reports: real orders only, no per-player split)
+  #                      | play_reports (Google Play and App Store sales reports: real orders only, no
+  #                      per-player split; App Store rows match the App Store id or iOS bundle id)
   #   ad_revenue_source  wrapper (our ad_impression) | firebase_auto (AdMob auto-logged ad_impression)
   #                      | admob_api (AdMob mediation report, every ad source, no per-player split)
   #   player_ad_revenue_source  optional: where per-player ad revenue (cohort LTV, ROAS per campaign) comes
@@ -61,7 +62,7 @@ vars:
   #                         or, without one, from step_order (step_name param) or step_events (event names)
   #   level_event_pattern   optional: regex for games that put the level in the event name
   #                         (level_(\d+)_reached); matching events count as level_up
-  #   extra_package_names   optional: more AdMob / Play app ids for the same game, e.g. its iOS App Store id
+  #   extra_package_names   optional: more AdMob / Play / App Store app ids for the same game, e.g. its iOS App Store id
   #   meta_app_ids          optional: Meta (Facebook) app ids of the game, for Meta Ads spend whose ad sets
   #                         have no store link (spend is matched by package_name / extra_package_names first)
   #   meta_campaign_regex   optional: regex on Meta campaign names, for campaigns that promote no app

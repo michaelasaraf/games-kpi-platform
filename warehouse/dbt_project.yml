@@ -127,13 +127,13 @@ vars:
 
     # Lost Treasure: Gold Miner. Unity, built on the Games SDK (AdMob + Firebase + KPI wrapper 0.2.0).
     # Same id on both stores: Android com.tycoonstylegames.losttreasure, iOS bundle of the same name,
-    # App Store id 6842599236. Firebase project lost-treasures-397fb (Android app only as of 2026-12-07).
-    # analytics_dataset is left out until the BigQuery export exists: until then the game shows store
-    # revenue only. App Store IAP has no loader yet; the App Store id below is how it will be matched.
+    # App Store id 6842599236. Firebase project lost-treasures-397fb (Android + iOS apps). The game sends
+    # the KPI wrapper's own events (level_start/level_number, tutorial_step/step), so no mappings needed.
     - game_id: lost_treasure
       name: "Lost Treasure: Gold Miner"
       engine: unity
       firebase_project: lost-treasures-397fb
+      analytics_dataset: analytics_566049174   # export linked 2026-12-09, first day 2026-12-08
       timezone: UTC
       package_name: com.tycoonstylegames.losttreasure
       extra_package_names: ["6842599236"]   # iOS App Store id

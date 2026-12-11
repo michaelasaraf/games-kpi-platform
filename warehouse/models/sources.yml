@@ -14,6 +14,8 @@ sources:
       # Written by scripts/load_history.py: daily totals from before a game's BigQuery export.
       - name: src_ga4_daily
         description: GA4 Data API daily active/new users, sessions and engagement per property, platform and country.
+      - name: src_ga4_cohort
+        description: GA4 Data API cohort report per first-open day, day since install, platform and country (users, ad and purchase revenue).
       - name: src_play_installs
         description: Google Play install statistics per day, package and country (stats/installs/*_country.csv).
 

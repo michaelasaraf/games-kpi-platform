@@ -11,6 +11,10 @@ and UA source stay export-only.
                 id is the number in analytics_dataset (or ga4_property_id). Needs the Google
                 Analytics Data API enabled in the GCP project and the service account added as a
                 Viewer under the property's Admin > Property access management.
+  GA4 cohorts   The same property's cohort report: per first-open day (last GA4_COHORT_DAYS days),
+                day since install, platform and country: cohort size, active users and ad and
+                purchase revenue. dbt (clean/ga4_cohort) uses it for install days before the
+                export holds complete days, so retention and ROAS by install date reach back there.
   Google Play   Play Console's install statistics in the reports bucket
                 (stats/installs/installs_<package>_<YYYYMM>_country.csv): daily user installs per
                 country, used for Android installs on days GA4 has no data for. Needs
@@ -43,6 +47,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GA4_TABLE = "src_ga4_daily"
 PLAY_INSTALLS_TABLE = "src_play_installs"
 GA4_LOOKBACK_DAYS = 7  # GA4 keeps processing a few days back.
+GA4_COHORT_TABLE = "src_ga4_cohort"
+GA4_COHORT_DAYS = 45  # install days reloaded every run (their later days keep filling in)
+GA4_COHORT_MAX_DAY = 30  # days since install
+GA4_COHORTS_PER_REQUEST = 12
 
 GA4_SCHEMA = [
     bigquery.SchemaField("property_id", "STRING"),
@@ -55,6 +63,19 @@ GA4_SCHEMA = [
     bigquery.SchemaField("new_users", "INTEGER"),
     bigquery.SchemaField("sessions", "INTEGER"),
     bigquery.SchemaField("engagement_sec", "FLOAT"),
+    bigquery.SchemaField("loaded_at", "TIMESTAMP"),
+]
+
+GA4_COHORT_SCHEMA = [
+    bigquery.SchemaField("property_id", "STRING"),
+    bigquery.SchemaField("install_date", "DATE", description="first-open day, in the GA4 property's time zone"),
+    bigquery.SchemaField("day_n", "INTEGER", description="days since install"),
+    bigquery.SchemaField("platform", "STRING"),
+    bigquery.SchemaField("country", "STRING"),
+    bigquery.SchemaField("cohort_users", "INTEGER"),
+    bigquery.SchemaField("active_users", "INTEGER"),
+    bigquery.SchemaField("ad_revenue_usd", "FLOAT"),
+    bigquery.SchemaField("purchase_revenue_usd", "FLOAT", description="gross, before the store fee"),
     bigquery.SchemaField("loaded_at", "TIMESTAMP"),
 ]
 
@@ -164,6 +185,80 @@ def load_ga4(bq: bigquery.Client, creds, dataset: str) -> None:
         raise RuntimeError(f"ga4 failed for {', '.join(failed)}")
 
 
+def ga4_error(r, prop: str) -> RuntimeError:
+    try:
+        detail = r.json()["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        detail = r.text
+    return RuntimeError(f"GA4 property {prop}: HTTP {r.status_code} {detail[:300]}")
+
+
+def ga4_cohort_rows(session: AuthorizedSession, prop: str, days: list[dt.date], now: str) -> list[dict]:
+    """One cohort report for up to GA4_COHORTS_PER_REQUEST first-open days."""
+    r = session.post(f"https://analyticsdata.googleapis.com/v1beta/properties/{prop}:runReport", timeout=120, json={
+        "dimensions": [{"name": "cohort"}, {"name": "cohortNthDay"}, {"name": "platform"}, {"name": "country"}],
+        "metrics": [{"name": "cohortActiveUsers"}, {"name": "cohortTotalUsers"},
+                    {"name": "totalAdRevenue"}, {"name": "purchaseRevenue"}],
+        "cohortSpec": {
+            "cohorts": [{"name": d.isoformat(), "dimension": "firstSessionDate",
+                         "dateRange": {"startDate": d.isoformat(), "endDate": d.isoformat()}} for d in days],
+            "cohortsRange": {"granularity": "DAILY", "startOffset": 0, "endOffset": GA4_COHORT_MAX_DAY},
+        },
+        "limit": 100000,
+    })
+    if r.status_code >= 400:
+        raise ga4_error(r, prop)
+    data = r.json()
+    usd = data.get("metadata", {}).get("currencyCode", "USD") == "USD"
+    rows = []
+    for row in data.get("rows", []):
+        cohort, nth, platform, country = (v["value"] for v in row["dimensionValues"])
+        m = [v["value"] for v in row["metricValues"]]
+        rows.append({
+            "property_id": prop,
+            "install_date": cohort,
+            "day_n": int(nth),
+            "platform": platform.lower(),
+            "country": None if country in ("", "(not set)") else country,
+            "active_users": int(m[0]),
+            "cohort_users": int(m[1]),
+            # Revenue in another currency than USD is left out rather than mixed in.
+            "ad_revenue_usd": float(m[2]) if usd else None,
+            "purchase_revenue_usd": float(m[3]) if usd else None,
+            "loaded_at": now,
+        })
+    return rows
+
+
+def load_ga4_cohorts(bq: bigquery.Client, creds, dataset: str) -> None:
+    table_id = ensure_table(bq, dataset, GA4_COHORT_TABLE, GA4_COHORT_SCHEMA, "install_date")
+    session = AuthorizedSession(creds.with_scopes(["https://www.googleapis.com/auth/analytics.readonly"]))
+    end = dt.date.today() - dt.timedelta(days=1)
+    start = max(start_date(), end - dt.timedelta(days=GA4_COHORT_DAYS - 1))
+    days = [start + dt.timedelta(days=i) for i in range((end - start).days + 1)]
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    failed = []
+    for g in configured_games():
+        prop = ga4_property(g)
+        if not prop:
+            continue
+        try:
+            rows = []
+            for i in range(0, len(days), GA4_COHORTS_PER_REQUEST):
+                rows += ga4_cohort_rows(session, prop, days[i:i + GA4_COHORTS_PER_REQUEST], now)
+        except Exception as e:  # noqa: BLE001 - one game without access must not stop the others
+            failed.append(g["game_id"])
+            log(f"ga4 cohorts {g['game_id']}: FAILED {e}")
+            continue
+        replace_rows(bq, table_id, GA4_COHORT_SCHEMA, "property_id = @p and install_date between @s and @e",
+                     [bigquery.ScalarQueryParameter("p", "STRING", prop),
+                      bigquery.ScalarQueryParameter("s", "DATE", start),
+                      bigquery.ScalarQueryParameter("e", "DATE", end)], rows)
+        log(f"ga4 cohorts {g['game_id']} (property {prop}) {start}..{end}: {len(rows)} rows")
+    if failed:
+        raise RuntimeError(f"ga4 cohorts failed for {', '.join(failed)}")
+
+
 # --- Google Play install statistics ---------------------------------------------------------
 
 
@@ -234,6 +329,7 @@ def main() -> int:
     # The tables always exist, so the dbt models compile before either source is set up.
     ensure_table(bq, dataset, GA4_TABLE, GA4_SCHEMA, "report_date")
     ensure_table(bq, dataset, PLAY_INSTALLS_TABLE, PLAY_INSTALLS_SCHEMA, "install_date")
+    ensure_table(bq, dataset, GA4_COHORT_TABLE, GA4_COHORT_SCHEMA, "install_date")
 
     failed = False
     try:
@@ -241,6 +337,11 @@ def main() -> int:
     except Exception:  # noqa: BLE001 - keep the build going, report loudly
         failed = True
         log("ga4: FAILED\n" + traceback.format_exc())
+    try:
+        load_ga4_cohorts(bq, creds, dataset)
+    except Exception:  # noqa: BLE001
+        failed = True
+        log("ga4 cohorts: FAILED\n" + traceback.format_exc())
     if os.environ.get("PLAY_REPORTS_BUCKET"):
         try:
             load_play_installs(bq, creds, dataset, os.environ["PLAY_REPORTS_BUCKET"])

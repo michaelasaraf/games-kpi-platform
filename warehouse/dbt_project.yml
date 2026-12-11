@@ -134,6 +134,8 @@ vars:
       engine: unity
       firebase_project: lost-treasures-397fb
       analytics_dataset: analytics_566049174   # export linked 2026-12-09, first day 2026-12-08
+      # The export's Dec 8 and 9 tables hold only 2 players each; GA4 covers the days before Dec 10.
+      export_complete_from: "2026-12-10"
       timezone: UTC
       package_name: com.tycoonstylegames.losttreasure
       extra_package_names: ["6842599236"]   # iOS App Store id

@@ -3,8 +3,8 @@
   events from before it was linked), per game, date, platform and country.
 
   source 'ga4'   The game's GA4 (Firebase Analytics) property via scripts/load_history.py: DAU,
-                 7- and 28-day active users, new players, sessions and engagement time. Used up to
-                 and including the export's first day, which only holds part of that day.
+                 7- and 28-day active users, new players, sessions and engagement time. Used for the
+                 days before the export holds full days (export_coverage.complete_from).
   source 'play'  Google Play's daily user installs (Android only), as new players, on days before
                  the export where GA4 has nothing (for example before the service account has
                  access to the property).
@@ -40,9 +40,7 @@ play_games as (
 ),
 
 export_start as (
-  select game_id, min(event_date) as first_export_date
-  from {{ ref('player_day') }}
-  group by game_id
+  select game_id, first_export_date, complete_from from {{ ref('export_coverage') }}
 ),
 
 ga4 as (
@@ -60,7 +58,7 @@ ga4 as (
   from {{ source('store', 'src_ga4_daily') }} as s
   join ga4_games as g on g.property_id = s.property_id
   left join export_start as e on e.game_id = g.game_id
-  where (e.first_export_date is null or s.report_date <= e.first_export_date)
+  where (e.complete_from is null or s.report_date < e.complete_from)
     and s.report_date >= {{ start_date_expr() }}
   group by 1, 2, 3, 4
 ),

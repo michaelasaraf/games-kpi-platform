@@ -50,3 +50,16 @@ select
   s.cohort_size
 from activity as a
 join cohort_sizes as s using (game_id, install_date, platform, country, ua_source)
+-- Install days the export holds only part of: GA4's cohort report replaces them (ga4_cohort).
+where not exists (
+  select 1 from {{ ref('ga4_cohort') }} as g
+  where g.game_id = a.game_id and g.install_date = a.install_date
+)
+
+union all
+
+select
+  game_id, install_date, platform, country, ua_source, day_n, active_players,
+  ad_revenue_usd, iap_revenue_net_usd, player_ad_revenue_usd, player_iap_revenue_net_usd,
+  payers, playtime_sec, cohort_size
+from {{ ref('ga4_cohort') }}

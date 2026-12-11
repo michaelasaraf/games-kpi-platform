@@ -472,3 +472,78 @@ export function adTree(spend: AdSpendRow[], cohorts: AdCohortRow[], info: AdInfo
   }
   return out.sort(bySpend);
 }
+
+/** Days since install at which install-date ROAS is shown (cumulative revenue up to and including that day). */
+export const COHORT_ROAS_DAYS = [0, 3, 7, 14, 30] as const;
+
+/** One install day's cohort revenue from kpi_cohort (per-player revenue), cumulative per COHORT_ROAS_DAYS. */
+export interface InstallCohortRevenueRow {
+  install_date: string;
+  installs: number;
+  /** rev_d{n}: revenue of the day's installers in days 0..n; revenue_usd: to date. */
+  [k: `rev_d${number}`]: number;
+  revenue_usd: number;
+}
+
+export interface InstallDaySpendRow {
+  day: string;
+  spend_usd: number;
+  paid_installs: number;
+}
+
+export interface InstallDateRoas {
+  date: string;
+  spend_usd: number;
+  installs: number;
+  paid_installs: number;
+  /** Spend over all installs that day (organic included) and over the installs Meta reports. */
+  blended_cpi: number | null;
+  cpi: number | null;
+  /** roas[i] for COHORT_ROAS_DAYS[i]; null until the cohort has lived through that day. */
+  roas: (number | null)[];
+  revenue_usd: number;
+  roas_to_date: number | null;
+}
+
+/**
+ * ROAS by install date: what the players who installed on a day earned in their first n days,
+ * over the UA spend of that same day. Only days with spend. A day's Dn is shown once day n since
+ * install is over (`today` is the first day not yet over). The total row sums, for each n, only the
+ * days whose Dn is shown, so it is not pulled down by young cohorts. Newest day first.
+ */
+export function installDateRoas(spend: InstallDaySpendRow[], cohorts: InstallCohortRevenueRow[], today: string) {
+  const byDate = new Map(cohorts.map((c) => [String(c.install_date), c]));
+  const days = spend
+    .map((s) => ({ ...s, day: String(s.day), spend_usd: n(s.spend_usd), paid_installs: n(s.paid_installs) }))
+    .filter((s) => s.spend_usd > 0)
+    .sort((a, b) => b.day.localeCompare(a.day));
+  const tot = COHORT_ROAS_DAYS.map(() => ({ rev: 0, spend: 0 }));
+  const all = { spend: 0, installs: 0, paid: 0, rev: 0 };
+  const rows: InstallDateRoas[] = days.map((s) => {
+    const c = byDate.get(s.day);
+    const installs = n(c?.installs);
+    const revenue = n(c?.revenue_usd);
+    const roas = COHORT_ROAS_DAYS.map((d, i) => {
+      if (daysBetween(s.day, today) <= d) return null;
+      const rev = n(c?.[`rev_d${d}`]);
+      tot[i]!.rev += rev;
+      tot[i]!.spend += s.spend_usd;
+      return rev / s.spend_usd;
+    });
+    all.spend += s.spend_usd; all.installs += installs; all.paid += s.paid_installs; all.rev += revenue;
+    return {
+      date: s.day, spend_usd: s.spend_usd, installs, paid_installs: s.paid_installs,
+      blended_cpi: div(s.spend_usd, installs), cpi: div(s.spend_usd, s.paid_installs),
+      roas, revenue_usd: revenue, roas_to_date: revenue / s.spend_usd,
+    };
+  });
+  return {
+    days: [...COHORT_ROAS_DAYS],
+    rows,
+    total: {
+      spend_usd: all.spend, installs: all.installs, paid_installs: all.paid,
+      blended_cpi: div(all.spend, all.installs), cpi: div(all.spend, all.paid),
+      roas: tot.map((t) => div(t.rev, t.spend)), revenue_usd: all.rev, roas_to_date: div(all.rev, all.spend),
+    },
+  };
+}

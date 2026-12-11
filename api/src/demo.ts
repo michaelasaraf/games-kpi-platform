@@ -113,6 +113,7 @@ function generate() {
             tables.kpi_cohort!.push({
               game_id: g.game_id, install_date: installDate, platform, country, ua_source, day_n: n,
               active_players: active, ad_revenue_usd: rev * 0.65, iap_revenue_net_usd: rev * 0.35,
+              player_ad_revenue_usd: rev * 0.6, player_iap_revenue_net_usd: rev * 0.33,
               payers: Math.round(active * 0.015), playtime_sec: active * 1100, cohort_size: installs[i],
             });
           }

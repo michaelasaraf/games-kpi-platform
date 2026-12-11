@@ -221,6 +221,26 @@ export interface AdNode {
   children: AdNode[];
 }
 
+export interface InstallRoasRow {
+  date: string;
+  spend_usd: number;
+  installs: number;
+  paid_installs: number;
+  blended_cpi: number | null;
+  cpi: number | null;
+  /** One per entry of InstallRoas.days; null until the cohort has lived through that day. */
+  roas: (number | null)[];
+  revenue_usd: number;
+  roas_to_date: number | null;
+}
+
+/** ROAS by install date: each day's installers' revenue in their first n days / that day's spend. */
+export interface InstallRoas {
+  days: number[];
+  rows: InstallRoasRow[];
+  total: Omit<InstallRoasRow, 'date'>;
+}
+
 export interface UaResponse {
   total: Pnl & { impressions: number; clicks: number; ctr: number | null };
   daily: (Pnl & { date: string })[];
@@ -229,4 +249,6 @@ export interface UaResponse {
   ads?: AdNode[];
   /** Top countries by spend, then one row with other: true for the rest. */
   countries: (Pnl & { country: string; other: boolean })[];
+  /** Missing from an API older than this dashboard. */
+  install_roas?: InstallRoas;
 }

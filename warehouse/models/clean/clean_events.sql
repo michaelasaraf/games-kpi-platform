@@ -94,7 +94,16 @@ timed as (
       event_timestamp
       + if(abs(coalesce(event_server_timestamp_offset, 0)) > 86400000000, event_server_timestamp_offset, 0)
     ) as event_ts,
-    {{ param_str('kpi_event_id') }} as kpi_event_id
+    {{ param_str('kpi_event_id') }} as kpi_event_id,
+    -- The event's value in USD. Firebase fills event_value_in_usd only for its own events
+    -- (in_app_purchase, AdMob's ad_impression); the wrapper's ad_impression and iap_purchase carry
+    -- it in the value and currency params instead, and the export leaves event_value_in_usd empty.
+    -- Wrapper values in another currency stay empty (the SDKs report USD).
+    coalesce(
+      event_value_in_usd,
+      if({{ param_str('kpi_event_id') }} is not null and upper({{ param_str('currency') }}) = 'USD',
+         {{ param_num('value') }}, null)
+    ) as value_usd
   from raw
   where user_pseudo_id is not null
 ),
@@ -179,16 +188,16 @@ flattened as (
       when event_name = 'ad_impression'
        and ((ad_revenue_source = 'wrapper' and kpi_event_id is not null)
          or (ad_revenue_source = 'firebase_auto' and kpi_event_id is null))
-        then coalesce(event_value_in_usd, 0)
+        then coalesce(value_usd, 0)
     end as ad_revenue_usd,
     case
       when (event_name = 'iap_purchase' and iap_source = 'wrapper')
         or (event_name = 'in_app_purchase' and iap_source = 'firebase_auto')
-        then coalesce(event_value_in_usd, 0)
+        then coalesce(value_usd, 0)
     end as iap_revenue_usd,
     case
       when event_name = 'app_store_refund' and iap_source = 'firebase_auto'
-        then coalesce(event_value_in_usd, 0)
+        then coalesce(value_usd, 0)
     end as refund_usd,
     -- Per-player revenue for UA cohorts (revenue per campaign and ad), also for games whose totals
     -- come from the store reports and the AdMob API: those reports have no player, so these use
@@ -198,14 +207,14 @@ flattened as (
       when event_name = 'ad_impression'
        and ((player_ad_revenue_source = 'wrapper' and kpi_event_id is not null)
          or (player_ad_revenue_source = 'firebase_auto' and kpi_event_id is null))
-        then coalesce(event_value_in_usd, 0)
+        then coalesce(value_usd, 0)
     end as player_ad_revenue_usd,
     case
       when (event_name = 'iap_purchase' and iap_source = 'wrapper')
         or (event_name = 'in_app_purchase' and iap_source != 'wrapper')
-        then coalesce(event_value_in_usd, 0) * (1 - store_fee)
+        then coalesce(value_usd, 0) * (1 - store_fee)
       when event_name = 'app_store_refund' and iap_source != 'wrapper'
-        then -coalesce(event_value_in_usd, 0) * (1 - store_fee)
+        then -coalesce(value_usd, 0) * (1 - store_fee)
     end as player_iap_revenue_net_usd,
     -- A purchase by this player, whatever the game's revenue source: payer conversion counts
     -- players, and the store reports behind play_reports have none.

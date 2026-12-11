@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  installDateRoas,
   addDays,
   adTree,
   blendedDay,
@@ -199,5 +200,45 @@ describe('adTree', () => {
     expect(c!.d1).toBeNull();
     expect(c!.cpi).toBeNull();
     expect(c!.meta_cpi).toBeCloseTo(2);
+  });
+});
+
+describe('installDateRoas', () => {
+  const cohort = (install_date: string, installs: number, revs: number[], total: number) => ({
+    install_date, installs, rev_d0: revs[0]!, rev_d3: revs[1]!, rev_d7: revs[2]!, rev_d14: revs[3]!, rev_d30: revs[4]!, revenue_usd: total,
+  });
+
+  it('divides each install day\'s cohort revenue by that day\'s spend, hiding days not yet lived', () => {
+    const out = installDateRoas(
+      [
+        { day: '2026-12-01', spend_usd: 100, paid_installs: 40 },
+        { day: '2026-12-08', spend_usd: 50, paid_installs: 20 },
+        { day: '2026-12-09', spend_usd: 0, paid_installs: 0 },
+      ],
+      [cohort('2026-12-01', 50, [10, 30, 50, 60, 70], 70), cohort('2026-12-08', 25, [5, 15, 15, 15, 15], 15)],
+      '2026-12-11',
+    );
+    expect(out.days).toEqual([0, 3, 7, 14, 30]);
+    // Newest first; no-spend days left out.
+    expect(out.rows.map((r) => r.date)).toEqual(['2026-12-08', '2026-12-01']);
+    const [dec8, dec1] = out.rows;
+    // Dec 8 has lived days 0..2 (Dec 11 is not over): D0 shown, D3 not.
+    expect(dec8!.roas).toEqual([0.1, null, null, null, null]);
+    // Dec 1 has lived days 0..9: D0, D3, D7.
+    expect(dec1!.roas).toEqual([0.1, 0.3, 0.5, null, null]);
+    expect(dec1!.blended_cpi).toBe(2);
+    expect(dec1!.cpi).toBe(2.5);
+    expect(dec1!.roas_to_date).toBe(0.7);
+    // Totals use only the days old enough for each column.
+    expect(out.total.roas).toEqual([15 / 150, 30 / 100, 50 / 100, null, null]);
+    expect(out.total.spend_usd).toBe(150);
+    expect(out.total.roas_to_date).toBeCloseTo(85 / 150);
+  });
+
+  it('shows 0% for a spend day whose installs earned nothing', () => {
+    const out = installDateRoas([{ day: '2026-12-01', spend_usd: 10, paid_installs: 5 }], [], '2026-12-11');
+    expect(out.rows[0]!.roas.slice(0, 3)).toEqual([0, 0, 0]);
+    expect(out.rows[0]!.installs).toBe(0);
+    expect(out.rows[0]!.blended_cpi).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import { Card, Loadable, Tile, useApi } from '../components/ui';
 import { fmt } from '../format';
 import { DailyPnl, Money, PnlCells, PNL_HEADERS, Roas } from '../components/Pnl';
 import { AdTree } from '../components/AdTree';
+import { InstallRoas } from '../components/InstallRoas';
 
 export const UA_NOTE =
   'Income and spend over the same days, by platform and country. The UA source filter does not apply: store revenue has no player, so it cannot be split by UA source. ROAS is income in the range divided by spend in the range.';
@@ -37,6 +38,7 @@ export function UaPage({ game, filters }: { game: Game; filters: Filters }) {
             </div>
             <UaCharts rows={ua.daily} />
             <GamePnlCard name={game.name} ua={ua} />
+            <InstallRoas data={ua.install_roas} />
             {ua.ads && ua.ads.length > 0 ? <AdTree rows={ua.ads} /> : (
               <div className="card section">
                 <h2>Campaigns</h2>

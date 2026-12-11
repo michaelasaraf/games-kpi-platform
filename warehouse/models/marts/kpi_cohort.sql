@@ -31,6 +31,10 @@ activity as (
     count(*) as active_players,
     sum(pd.ad_revenue_usd) as ad_revenue_usd,
     sum(pd.iap_revenue_net_usd) as iap_revenue_net_usd,
+    -- Per-player revenue whatever the game's revenue source (see clean_events): for games whose
+    -- totals come from the store reports and the AdMob API, the two above stay 0. Cohort ROAS uses these.
+    sum(pd.player_ad_revenue_usd) as player_ad_revenue_usd,
+    sum(pd.player_iap_revenue_net_usd) as player_iap_revenue_net_usd,
     countif({{ is_payer('pd') }}) as payers,
     sum(pd.playtime_sec) as playtime_sec
   from cohort_players as c

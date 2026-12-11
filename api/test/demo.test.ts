@@ -88,6 +88,16 @@ describe('API on demo data', () => {
     expect(de.countries.map((c: { country: string }) => c.country)).toEqual(['Germany']);
  
 
+    // ROAS by install date: only spend days, newest first, spend adds up, D0 <= D7 where both shown.
+    const ir = ua.install_roas;
+    expect(ir.days).toEqual([0, 3, 7, 14, 30]);
+    expect(ir.rows.reduce((t: number, r: { spend_usd: number }) => t + r.spend_usd, 0)).toBeCloseTo(g.spend_usd);
+    expect(ir.rows[0].date > ir.rows.at(-1).date).toBe(true);
+    const old = ir.rows.at(-1);
+    expect(old.roas[2]).toBeGreaterThanOrEqual(old.roas[0]);
+    expect(ir.rows[0].roas[4]).toBeNull();
+    expect(ir.total.roas[0]).toBeGreaterThan(0);
+
     // Campaign > ad set > ad tree: spend adds up at every level, and ads carry our own cohort numbers.
     type N = { level: string; spend_usd: number; installs: number; d1: number | null; d7: number | null; roas_d7: number | null; reliable: boolean; children: N[] };
     const tree: N[] = ua.ads;

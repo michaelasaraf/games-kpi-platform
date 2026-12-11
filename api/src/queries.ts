@@ -8,6 +8,9 @@ import {
   pnl,
   sumPnl,
   adTree,
+  installDateRoas,
+  COHORT_ROAS_DAYS,
+  type InstallCohortRevenueRow,
   type AdCohortRow,
   type AdInfo,
   type AdSpendRow,
@@ -491,7 +494,10 @@ export class KpiService {
     const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
     const mature1 = daysAgo(1);
     const mature7 = daysAgo(7);
-    const [dailyIncome, dailySpend, campaigns, countryIncome, countrySpend, adSpend, adCohorts, adInfo] = await Promise.all([
+    // Cohort revenue per install day, cumulative to each day of COHORT_ROAS_DAYS (per-player revenue).
+    const PLAYER_REV = 'player_ad_revenue_usd + player_iap_revenue_net_usd';
+    const revBuckets = COHORT_ROAS_DAYS.map((d) => `SUM(IF(day_n <= ${d}, ${PLAYER_REV}, 0)) AS rev_d${d}`).join(', ');
+    const [dailyIncome, dailySpend, campaigns, countryIncome, countrySpend, adSpend, adCohorts, adInfo, installCohorts] = await Promise.all([
       this.wh.query<Record<string, unknown> & { day: string }>(
         `SELECT event_date AS day, ${SUM_INCOME} FROM {{dataset}}.kpi_daily
          WHERE event_date BETWEEN DATE(@from) AND DATE(@to) AND ${where} GROUP BY event_date`, p),
@@ -535,6 +541,12 @@ export class KpiService {
          WHERE ad_id IN (SELECT DISTINCT ad_id FROM {{dataset}}.kpi_ua_spend
                          WHERE spend_date BETWEEN DATE(@from) AND DATE(@to) AND game_id = @game)`,
         { from: r.from, to: r.to, game: gameId }).catch(newTable<AdInfo>('dim_ua_ads')),
+      this.wh.query<InstallCohortRevenueRow>(
+        `SELECT install_date, SUM(IF(day_n = 0, active_players, 0)) AS installs, ${revBuckets},
+                SUM(${PLAYER_REV}) AS revenue_usd
+         FROM {{dataset}}.kpi_cohort
+         WHERE install_date BETWEEN DATE(@from) AND DATE(@to) AND ${where} GROUP BY install_date`, p)
+        .catch(newTable<InstallCohortRevenueRow>('kpi_cohort (player revenue)')),
     ]);
     const byKey = <T extends Record<string, unknown>>(rows: T[], key: keyof T) => {
       const m = new Map<string, T[]>();
@@ -589,6 +601,11 @@ export class KpiService {
       }),
       countries,
       ads: adTree(adSpend, adCohorts, adInfo),
+      install_roas: installDateRoas(
+        dailySpend.map((d) => ({ day: String(d.day), spend_usd: Number(d.spend_usd ?? 0), paid_installs: Number(d.paid_installs ?? 0) })),
+        installCohorts,
+        daysAgo(0),
+      ),
     };
   }
 }

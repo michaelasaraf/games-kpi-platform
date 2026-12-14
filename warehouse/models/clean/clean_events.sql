@@ -31,6 +31,7 @@ with raw as (
     '{{ g.get("player_ad_revenue_source", "wrapper" if ars == "wrapper" else "firebase_auto") }}' as player_ad_revenue_source,
     {{ g.get("store_fee", 0.15) }} as store_fee,
     starts_with(_TABLE_SUFFIX, 'intraday_') as from_intraday,
+    regexp_extract(_TABLE_SUFFIX, r'(\d{8})$') as table_day,
     -- Games that predate the catalog can map their own params (see level_number_param and
     -- tutorial_step_events in dbt_project.yml).
     {%- set lnp = g.get("level_number_param", "level_number") %}
@@ -106,6 +107,11 @@ timed as (
     ) as value_usd
   from raw
   where user_pseudo_id is not null
+  -- Once a day's daily table exists, its intraday table is a stale copy that Google deletes a few
+  -- hours later. The two copies of an auto-logged event (user_engagement, screen_view...) can differ
+  -- in their params, so the event_key dedupe below misses them and playtime doubles: read only the
+  -- daily table for such a day.
+  qualify not (from_intraday and logical_or(not from_intraday) over (partition by game_id, table_day))
 ),
 
 flattened as (

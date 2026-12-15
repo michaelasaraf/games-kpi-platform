@@ -48,10 +48,12 @@ const COHORT_DAYS = [...Array.from({ length: 31 }, (_, i) => i), 60, 90];
 function generate() {
   const days = dayList(120);
   const rand = rng(42);
+  // Own stream for the payers, so the rest of the demo data stays as it was.
+  const prand = rng(7);
   const tables: Record<string, Record<string, unknown>[]> = {
     dim_games: [], kpi_daily: [], kpi_active_users: [], kpi_cohort: [], kpi_levels: [],
     kpi_tutorial: [], kpi_churn_levels: [], kpi_economy: [], kpi_data_health: [], kpi_ua_spend: [],
-    kpi_ua_ad_cohort: [], dim_ua_ads: [],
+    kpi_ua_ad_cohort: [], dim_ua_ads: [], kpi_payer_days: [],
   };
 
   const adIds = new Set<string>();
@@ -104,6 +106,21 @@ function generate() {
           });
         }
         days.forEach((installDate, i) => {
+          // A few payers per cohort: most buy in the first days, some come back to buy again.
+          const payerCount = Math.round(installs[i]! * 0.02 * vMult * prand() * 2);
+          for (let k = 0; k < payerCount; k++) {
+            const player_id = `${g.game_id}-${installDate}-${platform}-${country}-${ua_source}-${k}`;
+            let day = Math.floor(prand() ** 3 * 20);
+            while (i + day < days.length) {
+              tables.kpi_payer_days!.push({
+                game_id: g.game_id, install_date: installDate, platform, country, ua_source, player_id,
+                event_date: days[i + day], day_n: day, purchases: 1 + Math.floor(prand() * 1.4),
+                iap_revenue_net_usd: [0.99, 1.99, 4.99, 9.99][Math.floor(prand() ** 2 * 4)]! * 0.85,
+              });
+              if (prand() < 0.6) break;
+              day += 1 + Math.floor(prand() * 6);
+            }
+          }
           for (let n = 0; i + n < days.length && n <= 90; n++) {
             const active = Math.round(installs[i]! * (n === 0 ? 1 : retention(n) * rMult) * (0.9 + rand() * 0.2));
             if (active === 0) continue;
@@ -245,7 +262,7 @@ export class DemoWarehouse implements Warehouse {
         await conn.run(`ALTER TABLE ${table} ALTER event_date TYPE DATE`);
       }
       if (table === 'kpi_ua_spend') await conn.run(`ALTER TABLE ${table} ALTER spend_date TYPE DATE`);
-      if (['kpi_cohort', 'kpi_tutorial', 'kpi_churn_levels', 'kpi_ua_ad_cohort'].includes(table)) {
+      if (['kpi_cohort', 'kpi_tutorial', 'kpi_churn_levels', 'kpi_ua_ad_cohort', 'kpi_payer_days'].includes(table)) {
         await conn.run(`ALTER TABLE ${table} ALTER install_date TYPE DATE`);
       }
     }

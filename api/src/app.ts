@@ -95,6 +95,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       summary: (g, req) => opts.kpis.summary(g, parseRange(req.query)),
       daily: (g, req) => opts.kpis.daily(g, parseRange(req.query)),
       retention: (g, req) => opts.kpis.retention(g, parseRange(req.query)),
+      arpu: (g, req) => opts.kpis.arpu(g, parseRange(req.query)),
       levels: (g, req) => opts.kpis.levels(g, parseRange(req.query)),
       tutorial: (g, req) => opts.kpis.tutorial(g, parseRange(req.query)),
       economy: (g, req) => opts.kpis.economy(g, parseRange(req.query)),

@@ -97,6 +97,13 @@ models:
           arguments:
             columns: [game_id, install_date, platform, country, ua_source, day_n]
 
+  - name: kpi_payer_days
+    description: Payers only, one row per payer and purchase day, by install cohort and day since install.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [game_id, player_id, event_date]
+
   - name: kpi_levels
     description: Level funnel and difficulty per game, date, platform, country, UA source, level.
   - name: kpi_tutorial

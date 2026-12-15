@@ -10,6 +10,11 @@ import {
   adTree,
   installDateRoas,
   COHORT_ROAS_DAYS,
+  cohortArpu,
+  payerTable,
+  ARPU_MAX_DAY,
+  type ArpuRow,
+  type PayerDayRow,
   type InstallCohortRevenueRow,
   type AdCohortRow,
   type AdInfo,
@@ -214,6 +219,31 @@ export class KpiService {
     const last = lastCompleteDate(this.now());
     const curve = [0, 1, 2, 3, 4, 5, 6, 7, 14, 21, 30, 60, 90].map((d) => blendedDay(rows, last, d));
     return { last_complete_date: last, curve, cohorts: cohortTable(rows, last, 30) };
+  }
+
+  /**
+   * ARPU by install date (ads, IAP and total per installer on each day since install) and the
+   * payers of those cohorts: when they buy and how their spend grows. Revenue is per player.
+   */
+  async arpu(gameId: string, r: Range) {
+    const p = this.params(gameId, r);
+    const [rows, payerRows] = await Promise.all([
+      this.wh.query<ArpuRow>(
+        `SELECT install_date, day_n, SUM(active_players) AS active_players,
+                SUM(player_ad_revenue_usd) AS ad_revenue_usd, SUM(player_iap_revenue_net_usd) AS iap_revenue_usd
+         FROM {{dataset}}.kpi_cohort
+         WHERE game_id = @game AND install_date BETWEEN DATE(@from) AND DATE(@to) AND day_n <= ${ARPU_MAX_DAY}
+           AND ${PLATFORM_FILTER}
+         GROUP BY install_date, day_n`, p),
+      this.wh.query<PayerDayRow>(
+        `SELECT install_date, platform, country, ua_source, player_id, day_n, purchases, iap_revenue_net_usd
+         FROM {{dataset}}.kpi_payer_days
+         WHERE game_id = @game AND install_date BETWEEN DATE(@from) AND DATE(@to) AND ${PLATFORM_FILTER}
+         ORDER BY install_date DESC, player_id, day_n
+         LIMIT 20000`, p).catch(newTable<PayerDayRow>('kpi_payer_days')),
+    ]);
+    const arpu = cohortArpu(rows, lastCompleteDate(this.now()));
+    return { ...arpu, payers: payerTable(payerRows, arpu.cohorts) };
   }
 
   async levels(gameId: string, r: Range) {

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import type { DailyRow, Filters, Game, Summary } from '../api';
+import type { ArpuData, DailyRow, Filters, Game, Summary } from '../api';
+import { CohortArpu, Payers } from '../components/CohortArpu';
 import { Chart } from '../components/Chart';
 import { provisionalIndex, useProvisionalFrom } from '../components/provisional';
 import { Card, Loadable, Tile, useApi } from '../components/ui';
@@ -8,6 +9,7 @@ import { fmt } from '../format';
 export function Monetization({ game, filters }: { game: Game; filters: Filters }) {
   const summary = useApi<Summary>(`/games/${game.game_id}/summary`, filters);
   const daily = useApi<DailyRow[]>(`/games/${game.game_id}/daily`, filters);
+  const arpu = useApi<ArpuData>(`/games/${game.game_id}/arpu`, filters);
   return (
     <>
       <Loadable state={summary}>
@@ -41,6 +43,14 @@ export function Monetization({ game, filters }: { game: Game; filters: Filters }
         )}
       </Loadable>
       <Loadable state={daily}>{(rows) => <MoneyCharts rows={rows} />}</Loadable>
+      <Loadable state={arpu}>
+        {(a) => (
+          <>
+            <CohortArpu data={a} />
+            <Payers data={a.payers} />
+          </>
+        )}
+      </Loadable>
     </>
   );
 }

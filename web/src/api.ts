@@ -252,3 +252,65 @@ export interface UaResponse {
   /** Missing from an API older than this dashboard. */
   install_roas?: InstallRoas;
 }
+
+/** ARPU by install date (/games/:id/arpu). Arrays are indexed by day since install (0..30). */
+export interface ArpuCohort {
+  install_date: string;
+  installs: number;
+  /** Revenue on that day per installer, not cumulative; null for days the cohort has not lived through. */
+  ads: (number | null)[];
+  iap: (number | null)[];
+  iap_usd: number;
+}
+
+export interface PayerRow {
+  player_id: string;
+  install_date: string;
+  platform: string;
+  country: string;
+  ua_source: string;
+  first_day: number;
+  last_day: number;
+  purchases: number;
+  iap_usd: number;
+  days: { day: number; purchases: number; iap_usd: number }[];
+}
+
+export interface PayerCohort {
+  install_date: string;
+  installs: number;
+  /** null: the day earned IAP but has no player-level data (filled from GA4). */
+  payers: number | null;
+  conversion: number | null;
+  purchases: number | null;
+  iap_usd: number;
+  arppu: number | null;
+  /** Payers whose first purchase fell in each of PayersData.buckets. */
+  first_purchase: (number | null)[];
+}
+
+export interface PayersData {
+  buckets: [number, number | null][];
+  by_day: { day: number; first_purchases: number; repeat_purchases: number; iap_usd: number; arppu_cum: number | null }[];
+  later: { first_purchases: number; repeat_purchases: number; iap_usd: number };
+  cohorts: PayerCohort[];
+  total: Omit<PayerCohort, 'install_date' | 'payers' | 'conversion' | 'purchases' | 'arppu' | 'first_purchase'> & {
+    payers: number; conversion: number | null; purchases: number; arppu: number | null; repeat_payers: number; first_purchase: number[];
+  };
+  players: PayerRow[];
+}
+
+export interface ArpuData {
+  days: number[];
+  last_complete_date: string;
+  cohorts: ArpuCohort[];
+  average: {
+    installs: number[];
+    cohorts: number[];
+    ads: (number | null)[];
+    iap: (number | null)[];
+    ads_cum: (number | null)[];
+    iap_cum: (number | null)[];
+  };
+  payers: PayersData;
+}

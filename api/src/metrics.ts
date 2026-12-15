@@ -547,3 +547,204 @@ export function installDateRoas(spend: InstallDaySpendRow[], cohorts: InstallCoh
     },
   };
 }
+
+/** Last day since install shown on the ARPU curves. */
+export const ARPU_MAX_DAY = 30;
+
+/** kpi_cohort summed per install day and day since install, with per-player revenue. */
+export interface ArpuRow {
+  install_date: string;
+  day_n: number;
+  active_players: number;
+  ad_revenue_usd: number;
+  iap_revenue_usd: number;
+}
+
+export interface ArpuCohort {
+  install_date: string;
+  installs: number;
+  /** Revenue on day d per installer (not cumulative); null once d is past the last complete day. */
+  ads: (number | null)[];
+  iap: (number | null)[];
+  /** IAP revenue of the cohort to date, for the payer table. */
+  iap_usd: number;
+}
+
+/**
+ * ARPU by install date: for each install day, ad and IAP revenue per installer on each day since
+ * install (0..maxDay), newest day first. The average of day d weights cohorts by installs and uses
+ * only cohorts that have lived through day d; the cumulative average adds those daily averages up, so
+ * it never falls when older, weaker cohorts are all that is left on later days.
+ */
+export function cohortArpu(rows: ArpuRow[], lastCompleteDate: string, maxDay = ARPU_MAX_DAY) {
+  const byDate = new Map<string, Map<number, ArpuRow>>();
+  for (const r of rows) {
+    const date = String(r.install_date);
+    let m = byDate.get(date);
+    if (!m) byDate.set(date, (m = new Map()));
+    m.set(n(r.day_n), r);
+  }
+  const days = Array.from({ length: maxDay + 1 }, (_, d) => d);
+  const sums = days.map(() => ({ installs: 0, cohorts: 0, ads: 0, iap: 0 }));
+  const cohorts: ArpuCohort[] = [];
+  for (const [date, m] of [...byDate.entries()].sort(([a], [b]) => b.localeCompare(a))) {
+    const installs = n(m.get(0)?.active_players);
+    if (installs === 0) continue;
+    const reached = daysBetween(date, lastCompleteDate);
+    let iapAll = 0;
+    for (const r of m.values()) iapAll += n(r.iap_revenue_usd);
+    const ads: (number | null)[] = [];
+    const iap: (number | null)[] = [];
+    for (const d of days) {
+      const a = n(m.get(d)?.ad_revenue_usd);
+      const i = n(m.get(d)?.iap_revenue_usd);
+      if (d > reached) {
+        ads.push(null);
+        iap.push(null);
+        continue;
+      }
+      ads.push(a / installs);
+      iap.push(i / installs);
+      const s = sums[d]!;
+      s.installs += installs; s.cohorts++; s.ads += a; s.iap += i;
+    }
+    cohorts.push({ install_date: date, installs, ads, iap, iap_usd: iapAll });
+  }
+  const ads = sums.map((s) => div(s.ads, s.installs));
+  const iap = sums.map((s) => div(s.iap, s.installs));
+  const running = (v: (number | null)[]) => {
+    let t = 0;
+    return v.map((x) => (x == null ? null : (t += x)));
+  };
+  return {
+    days,
+    last_complete_date: lastCompleteDate,
+    cohorts,
+    average: {
+      installs: sums.map((s) => s.installs),
+      cohorts: sums.map((s) => s.cohorts),
+      ads,
+      iap,
+      ads_cum: running(ads),
+      iap_cum: running(iap),
+    },
+  };
+}
+
+/** One payer's purchase day (kpi_payer_days). */
+export interface PayerDayRow {
+  install_date: string;
+  platform: string;
+  country: string;
+  ua_source: string;
+  player_id: string;
+  day_n: number;
+  purchases: number;
+  iap_revenue_net_usd: number;
+}
+
+/** Days since install a payer's first purchase is bucketed into, as [from, to] (to null = and later). */
+export const FIRST_PURCHASE_BUCKETS: [number, number | null][] = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 7], [8, 14], [15, 30], [31, null]];
+
+/** Most payers listed one by one; the rest still count in the totals. */
+export const MAX_PAYERS_LISTED = 300;
+
+const inBucket = (d: number, [from, to]: [number, number | null]) => d >= from && (to == null || d <= to);
+
+/**
+ * Payers only: when they buy and how their spend grows.
+ * - by_day: across all payers, first and repeat purchases and IAP revenue on each day since install,
+ *   with the cumulative IAP per payer (ARPPU) by that day.
+ * - cohorts: per install day, payers, conversion, IAP per payer, and on which day the payers first bought.
+ *   Install days that earned IAP but have no payer rows (filled from GA4, no player ids) get payers null.
+ * - players: one row per payer with the revenue and purchases of each day they bought, newest install first.
+ */
+export function payerTable(rows: PayerDayRow[], cohorts: ArpuCohort[], maxDay = ARPU_MAX_DAY) {
+  type Player = {
+    player_id: string; install_date: string; platform: string; country: string; ua_source: string;
+    first_day: number; last_day: number; purchases: number; iap_usd: number;
+    days: { day: number; purchases: number; iap_usd: number }[];
+  };
+  const players = new Map<string, Player>();
+  for (const r of rows) {
+    const id = String(r.player_id);
+    const day = n(r.day_n);
+    let p = players.get(id);
+    if (!p) {
+      p = {
+        player_id: id, install_date: String(r.install_date), platform: r.platform, country: r.country, ua_source: r.ua_source,
+        first_day: day, last_day: day, purchases: 0, iap_usd: 0, days: [],
+      };
+      players.set(id, p);
+    }
+    p.first_day = Math.min(p.first_day, day);
+    p.last_day = Math.max(p.last_day, day);
+    p.purchases += n(r.purchases);
+    p.iap_usd += n(r.iap_revenue_net_usd);
+    p.days.push({ day, purchases: n(r.purchases), iap_usd: n(r.iap_revenue_net_usd) });
+  }
+  const list = [...players.values()];
+  for (const p of list) p.days.sort((a, b) => a.day - b.day);
+
+  const days = Array.from({ length: maxDay + 1 }, (_, d) => d);
+  const byDay = days.map((d) => ({ day: d, first_purchases: 0, repeat_purchases: 0, iap_usd: 0, arppu_cum: null as number | null }));
+  const later = { first_purchases: 0, repeat_purchases: 0, iap_usd: 0 };
+  for (const p of list) {
+    for (const pd of p.days) {
+      const first = pd.day === p.first_day ? 1 : 0;
+      const t = pd.day <= maxDay ? byDay[pd.day]! : later;
+      t.first_purchases += first;
+      t.repeat_purchases += pd.purchases - first;
+      t.iap_usd += pd.iap_usd;
+    }
+  }
+  let cum = 0;
+  for (const b of byDay) {
+    cum += b.iap_usd;
+    b.arppu_cum = div(cum, list.length);
+  }
+
+  const byDate = new Map<string, Player[]>();
+  for (const p of list) {
+    const a = byDate.get(p.install_date) ?? [];
+    a.push(p);
+    byDate.set(p.install_date, a);
+  }
+  const cohortRows = cohorts.map((c) => {
+    const ps = byDate.get(c.install_date) ?? [];
+    const unknown = ps.length === 0 && c.iap_usd > 0;
+    const iap = ps.reduce((s, p) => s + p.iap_usd, 0);
+    return {
+      install_date: c.install_date,
+      installs: c.installs,
+      payers: unknown ? null : ps.length,
+      conversion: unknown ? null : ps.length / c.installs,
+      purchases: unknown ? null : ps.reduce((s, p) => s + p.purchases, 0),
+      iap_usd: unknown ? c.iap_usd : iap,
+      arppu: unknown ? null : div(iap, ps.length),
+      first_purchase: FIRST_PURCHASE_BUCKETS.map((b) => (unknown ? null : ps.filter((p) => inBucket(p.first_day, b)).length)),
+    };
+  });
+  const known = cohortRows.filter((c) => c.payers != null);
+  const installs = known.reduce((s, c) => s + c.installs, 0);
+  const totalIap = list.reduce((s, p) => s + p.iap_usd, 0);
+  return {
+    buckets: FIRST_PURCHASE_BUCKETS,
+    by_day: byDay,
+    later,
+    cohorts: cohortRows,
+    total: {
+      installs,
+      payers: list.length,
+      conversion: div(list.length, installs),
+      purchases: list.reduce((s, p) => s + p.purchases, 0),
+      iap_usd: totalIap,
+      arppu: div(totalIap, list.length),
+      repeat_payers: list.filter((p) => p.days.length > 1).length,
+      first_purchase: FIRST_PURCHASE_BUCKETS.map((b) => list.filter((p) => inBucket(p.first_day, b)).length),
+    },
+    players: list
+      .sort((a, b) => b.install_date.localeCompare(a.install_date) || b.iap_usd - a.iap_usd || a.first_day - b.first_day)
+      .slice(0, MAX_PAYERS_LISTED),
+  };
+}

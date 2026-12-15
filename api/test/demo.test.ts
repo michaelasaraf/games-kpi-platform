@@ -23,7 +23,7 @@ describe('API on demo data', () => {
   }, 120_000);
 
   it('answers every per-game endpoint, with and without filters', async () => {
-    for (const name of ['summary', 'daily', 'retention', 'levels', 'tutorial', 'economy', 'sources', 'platforms', 'integration', 'ua']) {
+    for (const name of ['summary', 'daily', 'retention', 'arpu', 'levels', 'tutorial', 'economy', 'sources', 'platforms', 'integration', 'ua']) {
       await get(`/api/games/demo_puzzle/${name}`);
       await get(`/api/games/demo_puzzle/${name}?platform=android&source=meta`);
       await get(`/api/games/demo_puzzle/${name}?country=Germany`);
@@ -114,5 +114,18 @@ describe('API on demo data', () => {
     expect(ad.d7).toBeGreaterThan(0);
     expect(ad.roas_d7).toBeGreaterThan(0);
     expect(tree[0]!.spend_usd).toBeGreaterThanOrEqual(tree.at(-1)!.spend_usd);
+  });
+
+  it('returns ARPU curves by install date and the payers of those cohorts', async () => {
+    const r = await get('/api/games/demo_puzzle/arpu');
+    expect(r.days).toHaveLength(31);
+    expect(r.cohorts.length).toBeGreaterThan(3);
+    expect(r.cohorts[0].installs).toBeGreaterThan(0);
+    expect(r.average.ads_cum[3]).toBeGreaterThan(r.average.ads_cum[0]);
+    expect(r.payers.total.payers).toBeGreaterThan(0);
+    expect(r.payers.players[0].days.length).toBeGreaterThan(0);
+    const meta = await get('/api/games/demo_puzzle/arpu?source=meta');
+    expect(meta.payers.total.payers).toBeLessThan(r.payers.total.payers);
+    expect(meta.payers.players.every((p: { ua_source: string }) => p.ua_source === 'meta')).toBe(true);
   });
 });

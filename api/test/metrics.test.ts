@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   installDateRoas,
+  cohortArpu,
+  payerTable,
   addDays,
   adTree,
   blendedDay,
@@ -240,5 +242,69 @@ describe('installDateRoas', () => {
     expect(out.rows[0]!.roas.slice(0, 3)).toEqual([0, 0, 0]);
     expect(out.rows[0]!.installs).toBe(0);
     expect(out.rows[0]!.blended_cpi).toBeNull();
+  });
+});
+
+describe('cohortArpu', () => {
+  const row = (install_date: string, day_n: number, active_players: number, ad: number, iap: number) =>
+    ({ install_date, day_n, active_players, ad_revenue_usd: ad, iap_revenue_usd: iap });
+  const rows = [
+    row('2026-12-08', 0, 100, 10, 0), row('2026-12-08', 1, 40, 4, 20), row('2026-12-08', 2, 30, 3, 0),
+    row('2026-12-10', 0, 50, 5, 5), row('2026-12-10', 1, 20, 2, 0),
+  ];
+  const r = cohortArpu(rows, '2026-12-11', 3);
+
+  it('gives revenue per installer on each day, empty once the day has not ended', () => {
+    expect(r.cohorts.map((c) => c.install_date)).toEqual(['2026-12-10', '2026-12-08']);
+    const old = r.cohorts[1]!;
+    expect(old.ads).toEqual([0.1, 0.04, 0.03, 0]);
+    expect(old.iap).toEqual([0, 0.2, 0, 0]);
+    expect(old.iap_usd).toBe(20);
+    expect(r.cohorts[0]!.ads).toEqual([0.1, 0.04, null, null]);
+  });
+
+  it('averages only cohorts that reached the day, weighted by installs, and never falls when cumulative', () => {
+    expect(r.average.installs).toEqual([150, 150, 100, 100]);
+    expect(r.average.ads[1]).toBeCloseTo(6 / 150);
+    expect(r.average.iap_cum[1]).toBeCloseTo(25 / 150);
+    // Day 2: only the 12-08 cohort reached it; the cumulative average adds daily averages.
+    expect(r.average.ads[2]).toBeCloseTo(3 / 100);
+    expect(r.average.ads_cum[2]).toBeCloseTo(15 / 150 + 6 / 150 + 3 / 100);
+    expect(r.average.ads_cum[3]).toBe(r.average.ads_cum[2]);
+  });
+});
+
+describe('payerTable', () => {
+  const pd = (player_id: string, install_date: string, day_n: number, iap: number, purchases = 1) =>
+    ({ player_id, install_date, platform: 'android', country: 'India', ua_source: 'meta', day_n, purchases, iap_revenue_net_usd: iap });
+  const cohorts = [
+    { install_date: '2026-12-10', installs: 50, ads: [], iap: [], iap_usd: 0 },
+    { install_date: '2026-12-08', installs: 100, ads: [], iap: [], iap_usd: 30 },
+    { install_date: '2026-12-07', installs: 80, ads: [], iap: [], iap_usd: 12 },
+  ];
+  const t = payerTable([pd('a', '2026-12-08', 0, 5), pd('a', '2026-12-08', 3, 10, 2), pd('b', '2026-12-08', 5, 15), pd('c', '2026-12-08', 40, 1)], cohorts, 30);
+
+  it('counts first and repeat purchases by day since install', () => {
+    expect(t.by_day[0]).toMatchObject({ first_purchases: 1, repeat_purchases: 0, iap_usd: 5 });
+    expect(t.by_day[3]).toMatchObject({ first_purchases: 0, repeat_purchases: 2, iap_usd: 10 });
+    expect(t.by_day[5]!.first_purchases).toBe(1);
+    expect(t.later).toEqual({ first_purchases: 1, repeat_purchases: 0, iap_usd: 1 });
+    expect(t.by_day[30]!.arppu_cum).toBeCloseTo(30 / 3);
+  });
+
+  it('summarises each install day, with payers unknown where only GA4 revenue exists', () => {
+    const [d10, d08, d07] = t.cohorts;
+    expect(d10).toMatchObject({ payers: 0, conversion: 0, iap_usd: 0 });
+    expect(d08).toMatchObject({ payers: 3, purchases: 5, iap_usd: 31, conversion: 0.03 });
+    expect(d08!.first_purchase).toEqual([1, 0, 0, 0, 1, 0, 0, 1]);
+    expect(d07).toMatchObject({ payers: null, conversion: null, iap_usd: 12 });
+    expect(t.total).toMatchObject({ installs: 150, payers: 3, repeat_payers: 1 });
+  });
+
+  it('lists each payer with their purchase days', () => {
+    expect(t.players.at(-1)).toMatchObject({ player_id: 'c', first_day: 40, iap_usd: 1 });
+    expect(t.players.find((p) => p.player_id === 'a')!.days).toEqual([
+      { day: 0, purchases: 1, iap_usd: 5 }, { day: 3, purchases: 2, iap_usd: 10 },
+    ]);
   });
 });

@@ -219,6 +219,9 @@ Each player's source is taken from the first of these that exists:
    retention and ROAS per Meta campaign, ad set and ad (see setup.md, section 8).
 3. **Firebase's own install source.** Sees Google Ads when the Ads account is linked to Firebase.
 
+On iOS the wrapper (0.3.0 and later) also sends the Apple Ads attribution token once per install as
+`asa_attribution_token` (see event-catalog.md). The dashboard does not read it yet.
+
 Players with none of these show as Unknown (most iOS installs in games without Tenjin).
 
 **Games with Tenjin:** forward Tenjin's attribution once it is known. Tenjin's attribution info has to be

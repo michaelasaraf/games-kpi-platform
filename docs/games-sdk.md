@@ -129,7 +129,7 @@ GameSdk.Ads.OpenAdInspector();                    // Google's mediation inspecto
 | `ad_offer_accepted` | `ShowRewarded(placement, ...)` | placement, ad_format=rewarded, ad_ready |
 | user properties | At start | app_version, build (dev/release), sdk_game |
 | `install_attribution`, `meta_install_referrer` | Once per install (wrapper, Android) | see event-catalog.md |
-| `asa_attribution_token` | Once per install (wrapper 0.3.0, iOS 14.3+) | see event-catalog.md |
+| `asa_attribution_token` | Once per install (wrapper 0.3.0, iOS 14.3+) | see integration-guide.md, section 7 |
 
 ## 4. Integrating a game (Lost Treasures)
 

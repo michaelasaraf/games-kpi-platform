@@ -31,17 +31,6 @@ Unity: `Kpi.InstallAttribution(...)` · Flutter: `KpiEvents.installAttribution(.
 | `is_organic` | bool | no | `isOrganic` | true when the provider says the install was organic |
 | `referrer` | string | no | `referrer` | Raw install referrer (play_referrer only), cut to 100 characters |
 
-### `asa_attribution_token`
-
-Sent by the Unity wrapper (0.3.0 and later) by itself on iOS 14.3 and later, once per install: the Apple Ads (Search Ads) attribution token from AdServices, which needs no tracking prompt. The dashboard can send it to Apple's attribution API (`https://api-adservices.apple.com/api/v1/`) for the Apple Ads campaign, ad group, keyword and ad, or attribution false. Apple answers only for 24 hours after the token is made, so it has to be read from the intraday export. Nothing reads it yet.
-
-| Param | Type | Description |
-| --- | --- | --- |
-| `p00`, `p01`, ... | string | The token in 100-character parts, joined in name order |
-| `chunk` | int | This event's part of the token, from 1 (a token over 1,900 characters takes several events) |
-| `chunks` | int | How many events carry the token |
-| `len` | int | The token's whole length |
-
 ## Progression
 
 ### `tutorial_begin`

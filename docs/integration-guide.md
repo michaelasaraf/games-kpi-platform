@@ -220,7 +220,20 @@ Each player's source is taken from the first of these that exists:
 3. **Firebase's own install source.** Sees Google Ads when the Ads account is linked to Firebase.
 
 On iOS the wrapper (0.3.0 and later) also sends the Apple Ads attribution token once per install as
-`asa_attribution_token` (see event-catalog.md). The dashboard does not read it yet.
+`asa_attribution_token`. The dashboard does not read it yet.
+
+It is sent by the wrapper by itself on iOS 14.3 and later: the token comes from AdServices, which needs no
+tracking prompt. The dashboard can send it to Apple's attribution API (`https://api-adservices.apple.com/api/v1/`)
+for the Apple Ads campaign, ad group, keyword and ad, or attribution false. Apple answers only for 24 hours after
+the token is made, so it has to be read from the intraday export. It is not in catalog/events.yaml because games
+never send it themselves (event-catalog.md is generated from the catalog).
+
+| Param | Type | Description |
+| --- | --- | --- |
+| `p00`, `p01`, ... | string | The token in 100-character parts, joined in name order |
+| `chunk` | int | This event's part of the token, from 1 (a token over 1,900 characters takes several events) |
+| `chunks` | int | How many events carry the token |
+| `len` | int | The token's whole length |
 
 Players with none of these show as Unknown (most iOS installs in games without Tenjin).
 

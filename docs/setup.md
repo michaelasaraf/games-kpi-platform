@@ -267,8 +267,11 @@ and revenue per ad and day since install). The UA & ROAS tab shows them in "Camp
    player. These events are only used to split revenue by ad; the income totals still come from the Play
    reports and the AdMob API.
 
-Referrers that arrive before the key is set are stored and decrypted once it is. The load logs how many
-were decrypted per game; "no key fits" means a wrong key or a Meta app that is not listed.
+Referrers that arrive before the key is set are stored and decrypted once it is. The load logs which Meta
+apps it has keys for, skips (and names) any entry it cannot read, and logs how many referrers were decrypted
+per game; "no key fits" means a wrong key or a Meta app that is not listed, "no key" means the variable is
+missing or unreadable on `kpi-models`. Meta app ids so far: Gem Mine 1469076238516922, Trade Empire
+1774664290454443, Business Empire (Android) 1035829602636616, Lost Treasure 1804156764208280.
 
 Only Android click-through installs carry the referrer: iOS and view-through installs stay with Meta's
 own numbers (the "(Meta)" columns).

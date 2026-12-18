@@ -78,17 +78,31 @@ def configured_games() -> list[dict]:
     return yaml.safe_load((ROOT / "dbt_project.yml").read_text())["vars"]["games"]
 
 
-def parse_keys(text: str) -> list[tuple[str | None, bytes]]:
-    """[(meta app id or None, 32-byte key)] from META_REFERRER_KEYS."""
-    keys = []
-    for item in text.split(","):
-        item = item.strip()
+def parse_keys(text: str) -> tuple[list[tuple[str | None, bytes]], list[str]]:
+    """([(meta app id or None, 32-byte key)], [problems]) from META_REFERRER_KEYS.
+
+    A broken entry is skipped and reported, so one typo does not drop every other app's key."""
+    keys, problems = [], []
+    text = text.strip().strip("\"'")
+    for n, item in enumerate(text.replace(";", ",").replace("\n", ",").split(","), 1):
+        item = item.strip().strip("\"'")
         if not item:
             continue
-        app, _, key = item.rpartition(":")
+        app, _, key = item.replace("=", ":").rpartition(":")
+        app = app.strip() or None
         key = key.strip()[:64]  # the dashboard sometimes shows a stray character after the 64 hex digits
-        keys.append((app.strip() or None, bytes.fromhex(key)))
-    return keys
+        try:
+            raw = bytes.fromhex(key)
+        except ValueError:
+            raw = b""
+        if len(raw) != 32:
+            problems.append(f"entry {n} ({app or 'no app id'}): key is not 64 hex characters")
+            continue
+        if app is not None and not app.isdigit():
+            problems.append(f"entry {n}: app id {app!r} is not a number")
+            continue
+        keys.append((app, raw))
+    return keys, problems
 
 
 def decrypt(content: str, keys: list[tuple[str | None, bytes]]) -> dict:
@@ -193,7 +207,8 @@ def load(bq: bigquery.Client, dataset: str, keys: list[tuple[str | None, bytes]]
                 bigquery.ScalarQueryParameter("s", "DATE", start),
             ], rows)
             ok = sum(1 for r in rows if r["decrypted"])
-            errors = sorted({r["error"] for r in rows if r["error"]})
+            errors = sorted({r["error"] + (f" (Meta app {r['meta_app_id']})" if r["meta_app_id"] else "")
+                             for r in rows if r["error"]})
             log(f"{g['game_id']} since {start}: {len(rows)} referrers, {ok} decrypted"
                 + (f"; not decrypted: {', '.join(errors)}" if errors else ""))
         except Exception:  # noqa: BLE001 - one game must not stop the others
@@ -213,13 +228,13 @@ def main() -> int:
     bq.create_dataset(bigquery.Dataset(f"{project}.{dataset}"), exists_ok=True)
     # The table always exists, so the dbt models compile before any game sends the event.
     ensure_table(bq, dataset, TABLE, SCHEMA, "event_date")
-    try:
-        keys = parse_keys(os.environ.get("META_REFERRER_KEYS", ""))
-    except ValueError:
-        log("META_REFERRER_KEYS is not <meta app id>:<64 hex characters>[,...]; storing referrers undecrypted")
-        keys = []
-    if not keys:
-        log("no META_REFERRER_KEYS: referrers are stored and decrypted once a key is set")
+    keys, problems = parse_keys(os.environ.get("META_REFERRER_KEYS", ""))
+    for p in problems:
+        log(f"META_REFERRER_KEYS: skipped {p}; expected <meta app id>:<64 hex characters>[,...]")
+    if keys:
+        log("keys for Meta apps: " + ", ".join(a or "(any app)" for a, _ in keys))
+    else:
+        log("no usable META_REFERRER_KEYS on this service: referrers are stored and decrypted once a key is set")
     return 0 if load(bq, dataset, keys) else 1
 
 

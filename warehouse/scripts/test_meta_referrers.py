@@ -23,8 +23,13 @@ def content(payload: dict, key: bytes = KEY, app: int = 111) -> str:
 
 
 def main() -> int:
-    keys = parse_keys(f"111:{KEY.hex()}x, 222:{OTHER.hex()}")
-    assert keys == [("111", KEY), ("222", OTHER)], keys
+    keys, problems = parse_keys(f"111:{KEY.hex()}x, 222:{OTHER.hex()}")
+    assert keys == [("111", KEY), ("222", OTHER)] and not problems, keys
+    # One broken entry does not drop the others; quotes, '=' and ';' are tolerated.
+    k2, p2 = parse_keys(f'"111={KEY.hex()}; 333:nothex, abc:{OTHER.hex()}, 222:{OTHER.hex()}\n"')
+    assert k2 == [("111", KEY), ("222", OTHER)], k2
+    assert len(p2) == 2 and "333" in p2[0] and "abc" in p2[1], p2
+    assert parse_keys("") == ([], [])
 
     r = decrypt(content(PAYLOAD), keys)
     assert r["decrypted"] and r["error"] is None, r
@@ -36,7 +41,7 @@ def main() -> int:
     # An app id we have no key for: every key is tried.
     assert decrypt(content(PAYLOAD, OTHER, app=999), keys)["decrypted"]
     # A key without an app id.
-    assert decrypt(content(PAYLOAD), parse_keys(KEY.hex()))["decrypted"]
+    assert decrypt(content(PAYLOAD), parse_keys(KEY.hex())[0])["decrypted"]
     # Wrong key, no key, not a Meta referrer.
     assert decrypt(content(PAYLOAD, OTHER), [("111", KEY)])["error"] == "no key fits (wrong app or key)"
     assert decrypt(content(PAYLOAD), [])["error"] == "no key (set META_REFERRER_KEYS)"

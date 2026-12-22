@@ -54,6 +54,7 @@ function generate() {
     dim_games: [], kpi_daily: [], kpi_active_users: [], kpi_cohort: [], kpi_levels: [],
     kpi_tutorial: [], kpi_churn_levels: [], kpi_economy: [], kpi_data_health: [], kpi_ua_spend: [],
     kpi_ua_ad_cohort: [], dim_ua_ads: [], kpi_payer_days: [],
+    dim_progress_places: [], kpi_place_players: [], kpi_place_purchases: [],
   };
 
   const adIds = new Set<string>();
@@ -225,7 +226,42 @@ function generate() {
       });
     }
   }
+  places(tables, days);
   return tables;
+}
+
+/** IAP and churn by place for the first demo game (own random stream: the rest stays as it was). */
+function places(tables: Record<string, Record<string, unknown>[]>, days: string[]) {
+  const rand = rng(11);
+  const game_id = GAMES[0]!.game_id;
+  const labels = ['Opening', 'World 1-1', 'World 1-2', 'World 1-3', 'World 2', 'World 3', 'World 4'];
+  labels.forEach((label, place_index) => tables.dim_progress_places!.push({ game_id, place_index, label }));
+  const asOf = new Date(`${days.at(-1)}T23:00:00Z`);
+  const products = ['starter_pack', 'no_ads', 'gems_small', 'gems_big'];
+  days.slice(-45).forEach((install_date, d, recent) => {
+    for (let k = 0; k < 40; k++) {
+      const player_id = `${game_id}-place-${install_date}-${k}`;
+      let reached = 0;
+      while (reached < labels.length - 1 && rand() < 0.72) reached++;
+      const platform = rand() < 0.7 ? 'android' : 'ios';
+      const country = COUNTRIES[Math.floor(rand() * COUNTRIES.length)]![0];
+      const ua_source = SOURCES[Math.floor(rand() * SOURCES.length)]![0];
+      const eligible = d < recent.length - 2;
+      const churned = eligible && rand() < 0.85 - reached * 0.08;
+      tables.kpi_place_players!.push({
+        game_id, player_id, install_date, platform, country, ua_source, reached_place: reached, last_place: reached,
+        play_sec: Math.round((reached + 0.3) * 900 * (0.4 + rand() * 1.4)), data_as_of: asOf.toISOString(),
+        churn_eligible: eligible, churned, left_after_ad: churned && rand() < 0.2,
+      });
+      if (rand() < 0.03 + reached * 0.01) {
+        const product_id = products[Math.floor(rand() ** 2 * products.length)]!;
+        tables.kpi_place_purchases!.push({
+          game_id, player_id, install_date, platform, country, ua_source, place_index: Math.floor(rand() * (reached + 1)),
+          product_id, value_usd: { starter_pack: 4.99, no_ads: 9.99, gems_small: 1.99, gems_big: 19.99 }[product_id],
+        });
+      }
+    }
+  });
 }
 
 function toPlain(v: unknown): unknown {
@@ -262,7 +298,7 @@ export class DemoWarehouse implements Warehouse {
         await conn.run(`ALTER TABLE ${table} ALTER event_date TYPE DATE`);
       }
       if (table === 'kpi_ua_spend') await conn.run(`ALTER TABLE ${table} ALTER spend_date TYPE DATE`);
-      if (['kpi_cohort', 'kpi_tutorial', 'kpi_churn_levels', 'kpi_ua_ad_cohort', 'kpi_payer_days'].includes(table)) {
+      if (['kpi_cohort', 'kpi_tutorial', 'kpi_churn_levels', 'kpi_ua_ad_cohort', 'kpi_payer_days', 'kpi_place_players', 'kpi_place_purchases'].includes(table)) {
         await conn.run(`ALTER TABLE ${table} ALTER install_date TYPE DATE`);
       }
     }

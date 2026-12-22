@@ -23,7 +23,7 @@ describe('API on demo data', () => {
   }, 120_000);
 
   it('answers every per-game endpoint, with and without filters', async () => {
-    for (const name of ['summary', 'daily', 'retention', 'arpu', 'levels', 'tutorial', 'economy', 'sources', 'platforms', 'integration', 'ua']) {
+    for (const name of ['summary', 'daily', 'retention', 'arpu', 'levels', 'places', 'tutorial', 'economy', 'sources', 'platforms', 'integration', 'ua']) {
       await get(`/api/games/demo_puzzle/${name}`);
       await get(`/api/games/demo_puzzle/${name}?platform=android&source=meta`);
       await get(`/api/games/demo_puzzle/${name}?country=Germany`);
@@ -58,6 +58,18 @@ describe('API on demo data', () => {
     expect(levels.levels[0].starts).toBeLessThan(allLevels.levels[0].starts * 0.3);
     const none = await get('/api/games/demo_puzzle/summary?country=Peru');
     expect(none.installs).toBe(0);
+  });
+
+  it('shows IAP and churn by place only for games with places', async () => {
+    const p = await get('/api/games/demo_puzzle/places');
+    expect(p.iap[0].label).toBe('Opening');
+    expect(p.iap[0].reached).toBe(p.players);
+    expect(p.iap_total.sales).toBeGreaterThan(0);
+    expect(p.churn.reduce((t: number, r: { left: number }) => t + r.left, 0)).toBeGreaterThan(0);
+    const ios = await get('/api/games/demo_puzzle/places?platform=ios');
+    expect(ios.players).toBeLessThan(p.players);
+    const other = await get('/api/games/demo_tycoon/places');
+    expect(other.iap).toEqual([]);
   });
 
   it('puts income next to UA spend, per game and in total', async () => {

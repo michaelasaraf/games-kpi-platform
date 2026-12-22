@@ -110,6 +110,20 @@ models:
     description: Tutorial funnel by install cohort.
   - name: kpi_churn_levels
     description: Last level reached by players inactive for 3+ days.
+  - name: dim_progress_places
+    description: Places (depths, chapters) of games with progress_places, in order; 0 = Opening.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [game_id, place_index]
+  - name: kpi_place_players
+    description: One row per player of games with progress_places, with reached / last place, playtime and the 48 h churn flags.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [game_id, player_id]
+  - name: kpi_place_purchases
+    description: Real in-app purchases (iap_purchase confirmed by Firebase's in_app_purchase within 3 min) with the place the player was in.
   - name: kpi_economy
     description: Currency sources and sinks.
   - name: kpi_data_health

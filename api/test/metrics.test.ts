@@ -3,6 +3,7 @@ import {
   installDateRoas,
   cohortArpu,
   payerTable,
+  placeTables,
   addDays,
   adTree,
   blendedDay,
@@ -306,5 +307,48 @@ describe('payerTable', () => {
     expect(t.players.find((p) => p.player_id === 'a')!.days).toEqual([
       { day: 0, purchases: 1, iap_usd: 5 }, { day: 3, purchases: 2, iap_usd: 10 },
     ]);
+  });
+});
+
+describe('placeTables', () => {
+  const places = [{ place_index: 1, label: 'Depth 1 Ch1' }, { place_index: 0, label: 'Opening' }, { place_index: 2, label: 'Depth 1 Ch2' }];
+  const player = (reached: number, last: number, play: number, eligible: boolean, churned: boolean, afterAd = false) => ({
+    reached_place: reached, last_place: last, play_sec: play, churn_eligible: eligible, churned, left_after_ad: afterAd, data_as_of: '2026-12-22T18:00:00Z',
+  });
+  const players = [
+    player(0, 0, 60, true, true),
+    player(1, 1, 600, true, true, true),
+    player(1, 1, 1200, true, true),
+    player(2, 2, 3000, true, false),
+    player(2, 1, 1800, false, false), // installed < 48 h ago: not in churn
+  ];
+  const buys = [
+    { place_index: 1, player_id: 'a', product_id: 'founders_pack', value_usd: 9.99 },
+    { place_index: 1, player_id: 'a', product_id: 'gems', value_usd: 1.99 },
+    { place_index: 1, player_id: 'b', product_id: 'founders_pack', value_usd: 9.99 },
+  ];
+  const t = placeTables(places, players, buys);
+
+  it('orders places and counts players who reached each one', () => {
+    expect(t.iap.map((r) => r.label)).toEqual(['Opening', 'Depth 1 Ch1', 'Depth 1 Ch2']);
+    expect(t.iap.map((r) => r.reached)).toEqual([5, 4, 2]);
+  });
+  it('sums sales per place with the main products first', () => {
+    const ch1 = t.iap[1]!;
+    expect(ch1.sales).toBe(3);
+    expect(ch1.buyers).toBe(2);
+    expect(ch1.revenue_usd).toBeCloseTo(21.97);
+    expect(ch1.products[0]).toEqual({ product_id: 'founders_pack', sales: 2, usd: 19.98 });
+    expect(t.iap_total.sales).toBe(3);
+  });
+  it('counts churn only for players installed 48 h before the data', () => {
+    expect(t.churn_players).toBe(4);
+    expect(t.churn.map((r) => r.reached)).toEqual([4, 3, 1]);
+    expect(t.churn.map((r) => r.left)).toEqual([1, 2, 0]);
+    expect(t.churn[1]!.left_share).toBeCloseTo(2 / 3);
+    expect(t.churn[1]!.median_play_sec).toBe(900);
+    expect(t.churn[1]!.left_after_ad).toBe(1);
+    expect(t.churn[2]!.median_play_sec).toBeNull();
+    expect(t.data_as_of).toBe('2026-12-22T18:00:00Z');
   });
 });

@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
-import type { ArpuData, DailyRow, Filters, Game, Summary } from '../api';
+import type { ArpuData, DailyRow, Filters, Game, PlacesData, Summary } from '../api';
 import { CohortArpu, Payers } from '../components/CohortArpu';
 import { Chart } from '../components/Chart';
+import { PlaceIap } from '../components/Places';
 import { provisionalIndex, useProvisionalFrom } from '../components/provisional';
 import { Card, Loadable, Tile, useApi } from '../components/ui';
 import { fmt } from '../format';
@@ -10,6 +11,7 @@ export function Monetization({ game, filters }: { game: Game; filters: Filters }
   const summary = useApi<Summary>(`/games/${game.game_id}/summary`, filters);
   const daily = useApi<DailyRow[]>(`/games/${game.game_id}/daily`, filters);
   const arpu = useApi<ArpuData>(`/games/${game.game_id}/arpu`, filters);
+  const places = useApi<PlacesData>(`/games/${game.game_id}/places`, filters);
   return (
     <>
       <Loadable state={summary}>
@@ -51,6 +53,7 @@ export function Monetization({ game, filters }: { game: Game; filters: Filters }
           </>
         )}
       </Loadable>
+      <Loadable state={places}>{(p) => <PlaceIap data={p} />}</Loadable>
     </>
   );
 }

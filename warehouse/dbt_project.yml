@@ -71,6 +71,12 @@ vars:
   #                         the Streaming export stop changing a few hours after midnight.
   #   payer_events          optional: the game's own purchase event(s), for payer conversion when the game
   #                         logs neither the wrapper's iap_purchase nor Firebase's in_app_purchase
+  #   progress_places       optional: the game's map of places (depths, chapters...) as level_number
+  #                         ranges, in order: [{label: "Depth 1 Ch1", levels: [1, 1]}, ...]. Players
+  #                         before their first level_start are in "Opening". Adds the IAP and churn by
+  #                         place tables (kpi_place_players, kpi_place_purchases) for the game.
+  #   test_markets          optional: platform + country pairs whose players are the studio's own test
+  #                         devices ([{platform: android, country: Israel}]), left out of the place tables
   games:
     # Pilot (launched 2026-11-06). Unity, Android, AdMob without mediation, Unity IAP, Meta SDK.
     # Revenue comes from Google Play's sales reports and the AdMob API (Firebase has no revenue events for it).
@@ -147,6 +153,23 @@ vars:
       store_fee: 0.15
       d1_target: 0.40
       d7_target: 0.15
+      # IAP and churn by depth and chapter (level_name depthN_chapterM; level_number counts chapters
+      # 1..27 across the whole game).
+      progress_places:
+        - {label: "Depth 1 Ch1", levels: [1, 1]}
+        - {label: "Depth 1 Ch2", levels: [2, 2]}
+        - {label: "Depth 1 Ch3", levels: [3, 3]}
+        - {label: "Depth 2 Ch1", levels: [4, 4]}
+        - {label: "Depth 2 Ch2", levels: [5, 5]}
+        - {label: "Depth 2 Ch3", levels: [6, 6]}
+        - {label: "Emerald Field", levels: [7, 9]}
+        - {label: "Depth 3", levels: [10, 13]}
+        - {label: "Depth 4", levels: [14, 17]}
+        - {label: "Dragon's Hoard", levels: [18, 21]}
+        - {label: "Depth 5", levels: [22, 26]}
+        - {label: "The Deep", levels: [27, 27]}
+      # Michael's own Android devices (Israel): test purchases and a dev save at level 26.
+      test_markets: [{platform: android, country: Israel}]
 
     # Business Empire: World Tycoon. Flutter, Android + iOS (same Firebase project), AdMob, Google Play /
     # App Store IAP, Tenjin + Meta. On the App Store and in AdMob the iOS app is "Global Property Tycoon".

@@ -12,6 +12,10 @@ import {
   COHORT_ROAS_DAYS,
   cohortArpu,
   payerTable,
+  placeTables,
+  type PlaceRow,
+  type PlacePlayerRow,
+  type PlacePurchaseRow,
   ARPU_MAX_DAY,
   type ArpuRow,
   type PayerDayRow,
@@ -244,6 +248,29 @@ export class KpiService {
     ]);
     const arpu = cohortArpu(rows, lastCompleteDate(this.now()));
     return { ...arpu, payers: payerTable(payerRows, arpu.cohorts) };
+  }
+
+  /**
+   * IAP and churn by place (depth, chapter...) for games with progress_places, for players who
+   * installed in range. Other games get empty tables and the dashboard hides them.
+   */
+  async places(gameId: string, r: Range) {
+    const p = this.params(gameId, r);
+    const where = `game_id = @game AND install_date BETWEEN DATE(@from) AND DATE(@to) AND ${PLATFORM_FILTER}`;
+    const [places, players, purchases] = await Promise.all([
+      this.wh.query<PlaceRow>(
+        `SELECT place_index, label FROM {{dataset}}.dim_progress_places WHERE game_id = @game ORDER BY place_index`, { game: gameId },
+      ).catch(newTable<PlaceRow>('dim_progress_places')),
+      this.wh.query<PlacePlayerRow>(
+        `SELECT reached_place, last_place, play_sec, churn_eligible, churned, left_after_ad, data_as_of
+         FROM {{dataset}}.kpi_place_players WHERE ${where} LIMIT 200000`, p,
+      ).catch(newTable<PlacePlayerRow>('kpi_place_players')),
+      this.wh.query<PlacePurchaseRow>(
+        `SELECT place_index, player_id, product_id, value_usd
+         FROM {{dataset}}.kpi_place_purchases WHERE ${where} LIMIT 200000`, p,
+      ).catch(newTable<PlacePurchaseRow>('kpi_place_purchases')),
+    ]);
+    return placeTables(places, players, purchases);
   }
 
   async levels(gameId: string, r: Range) {

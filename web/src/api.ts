@@ -314,3 +314,33 @@ export interface ArpuData {
   };
   payers: PayersData;
 }
+
+/** IAP and churn by place (depth, chapter...) (/games/:id/places); empty for games without places. */
+export interface PlacesData {
+  /** The data's latest event: "now" for the 48 h churn rule. */
+  data_as_of: string | null;
+  players: number;
+  churn_players: number;
+  iap: {
+    place_index: number;
+    label: string;
+    reached: number;
+    sales: number;
+    buyers: number;
+    revenue_usd: number;
+    buyers_share: number | null;
+    products: { product_id: string; sales: number; usd: number }[];
+    other_products_sales: number;
+  }[];
+  iap_total: { sales: number; revenue_usd: number };
+  churn: {
+    place_index: number;
+    label: string;
+    reached: number;
+    left: number;
+    left_share: number | null;
+    median_play_sec: number | null;
+    left_after_ad: number;
+    left_after_ad_share: number | null;
+  }[];
+}

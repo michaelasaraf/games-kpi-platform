@@ -748,3 +748,93 @@ export function payerTable(rows: PayerDayRow[], cohorts: ArpuCohort[], maxDay = 
       .slice(0, MAX_PAYERS_LISTED),
   };
 }
+
+export interface PlaceRow {
+  place_index: number;
+  label: string;
+}
+export interface PlacePlayerRow {
+  reached_place: number;
+  last_place: number;
+  play_sec: number | null;
+  churn_eligible: boolean;
+  churned: boolean;
+  left_after_ad: boolean;
+  data_as_of?: string | null;
+}
+export interface PlacePurchaseRow {
+  place_index: number;
+  player_id: string;
+  product_id: string | null;
+  value_usd: number | null;
+}
+
+/** Products listed per place in the IAP table; the rest are counted in "other". */
+export const PLACE_TOP_PRODUCTS = 3;
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const s = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
+}
+
+/**
+ * IAP and churn by place (depth, chapter...) for games with progress_places: one row per place.
+ * Players count as having reached every place up to their highest one. Churn counts only players
+ * installed more than 48 h before the data's latest event (churn_eligible).
+ */
+export function placeTables(places: PlaceRow[], players: PlacePlayerRow[], purchases: PlacePurchaseRow[]) {
+  const truthy = (v: unknown) => v === true || v === 'true' || v === 1;
+  const ordered = [...places].map((p) => ({ place_index: n(p.place_index), label: String(p.label) })).sort((a, b) => a.place_index - b.place_index);
+  const iap = ordered.map((p) => {
+    const reached = players.filter((x) => n(x.reached_place) >= p.place_index).length;
+    const buys = purchases.filter((b) => n(b.place_index) === p.place_index);
+    const byProduct = new Map<string, { sales: number; usd: number }>();
+    for (const b of buys) {
+      const key = b.product_id ?? 'unknown';
+      const e = byProduct.get(key) ?? { sales: 0, usd: 0 };
+      e.sales += 1;
+      e.usd += n(b.value_usd);
+      byProduct.set(key, e);
+    }
+    const products = [...byProduct.entries()]
+      .map(([product_id, e]) => ({ product_id, ...e }))
+      .sort((a, b) => b.sales - a.sales || b.usd - a.usd || a.product_id.localeCompare(b.product_id));
+    const buyers = new Set(buys.map((b) => String(b.player_id))).size;
+    const usd = buys.reduce((s, b) => s + n(b.value_usd), 0);
+    return {
+      ...p,
+      reached,
+      sales: buys.length,
+      buyers,
+      revenue_usd: usd,
+      buyers_share: div(buyers, reached),
+      products: products.slice(0, PLACE_TOP_PRODUCTS),
+      other_products_sales: products.slice(PLACE_TOP_PRODUCTS).reduce((s, x) => s + x.sales, 0),
+    };
+  });
+  const eligible = players.filter((x) => truthy(x.churn_eligible));
+  const churn = ordered.map((p) => {
+    const reached = eligible.filter((x) => n(x.reached_place) >= p.place_index).length;
+    const left = eligible.filter((x) => truthy(x.churned) && n(x.last_place) === p.place_index);
+    return {
+      ...p,
+      reached,
+      left: left.length,
+      left_share: div(left.length, reached),
+      median_play_sec: median(left.map((x) => n(x.play_sec))),
+      left_after_ad: left.filter((x) => truthy(x.left_after_ad)).length,
+      left_after_ad_share: div(left.filter((x) => truthy(x.left_after_ad)).length, left.length),
+    };
+  });
+  const asOf = players.map((x) => x.data_as_of).filter((v): v is string => !!v).sort().at(-1) ?? null;
+  return {
+    data_as_of: asOf,
+    players: players.length,
+    churn_players: eligible.length,
+    iap,
+    iap_total: { sales: purchases.length, revenue_usd: purchases.reduce((s, b) => s + n(b.value_usd), 0) },
+    churn,
+  };
+}

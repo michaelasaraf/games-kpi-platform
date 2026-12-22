@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
-import type { Filters, Game } from '../api';
+import type { Filters, Game, PlacesData } from '../api';
 import { Chart } from '../components/Chart';
+import { PlaceChurn } from '../components/Places';
 import { Card, Loadable, useApi } from '../components/ui';
 import { fmt } from '../format';
 
@@ -25,9 +26,11 @@ interface Tutorial {
 export function Progression({ game, filters }: { game: Game; filters: Filters }) {
   const levels = useApi<{ levels: Level[]; note: string }>(`/games/${game.game_id}/levels`, filters);
   const tutorial = useApi<Tutorial>(`/games/${game.game_id}/tutorial`, filters);
+  const places = useApi<PlacesData>(`/games/${game.game_id}/places`, filters);
   return (
     <>
       <Loadable state={tutorial}>{(t) => <TutorialFunnel t={t} />}</Loadable>
+      <Loadable state={places}>{(p) => <PlaceChurn data={p} />}</Loadable>
       <Loadable state={levels}>{(l) => <Levels levels={l.levels} />}</Loadable>
     </>
   );

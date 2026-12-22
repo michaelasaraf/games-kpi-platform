@@ -72,6 +72,14 @@ parse_date('%Y%m%d', '{{ var('start_date') }}')
   {%- if (g.get('iap_source') == 'play_reports' or g.get('ad_revenue_source') == 'admob_api') and not g.get('package_name') -%}
     {{ exceptions.raise_compiler_error("game '" ~ g.game_id ~ "': play_reports and admob_api need package_name") }}
   {%- endif -%}
+  {%- set last = namespace(level=0) -%}
+  {%- for pl in g.get('progress_places', []) -%}
+    {%- set lv = pl.get('levels', []) -%}
+    {%- if not pl.get('label') or lv | length != 2 or lv[0] > lv[1] or lv[0] <= last.level -%}
+      {{ exceptions.raise_compiler_error("game '" ~ g.game_id ~ "': progress_places need a label and levels [from, to], in order without overlaps") }}
+    {%- endif -%}
+    {%- set last.level = lv[1] -%}
+  {%- endfor -%}
 {%- endfor -%}
 {{ return(games) }}
 {%- endmacro %}

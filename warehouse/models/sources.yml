@@ -11,6 +11,8 @@ sources:
         description: App Store Connect daily summary sales report rows (downloads and in-app purchases), USD-converted, with the App Store id of each row's app.
       - name: src_admob_daily
         description: AdMob mediation report per day, app, country, format, platform and ad source (USD).
+      - name: src_levelplay_daily
+        description: Unity LevelPlay reporting API per UTC day, app key, platform, country, ad format and network (USD).
       # Written by scripts/load_history.py: daily totals from before a game's BigQuery export.
       - name: src_ga4_daily
         description: GA4 Data API daily active/new users, sessions and engagement per property, platform and country.

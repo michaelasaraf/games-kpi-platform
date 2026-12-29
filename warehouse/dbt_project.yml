@@ -62,6 +62,9 @@ vars:
   #                         or, without one, from step_order (step_name param) or step_events (event names)
   #   level_event_pattern   optional: regex for games that put the level in the event name
   #                         (level_(\d+)_reached); matching events count as level_up
+  #   levelplay_app_keys    optional: Unity LevelPlay app keys of the game; their ad revenue (every network
+  #                         LevelPlay mediates) comes from LevelPlay's reporting API and adds to the
+  #                         store revenue rows, whatever ad_revenue_source says
   #   extra_package_names   optional: more AdMob / Play / App Store app ids for the same game, e.g. its iOS App Store id
   #   meta_app_ids          optional: Meta (Facebook) app ids of the game, for Meta Ads spend whose ad sets
   #                         have no store link (spend is matched by package_name / extra_package_names first)
@@ -150,6 +153,8 @@ vars:
       # The Games SDK sends ad_impression for every paid ad (with placement), so per-player ad revenue
       # comes from it, as for Gem Mine.
       player_ad_revenue_source: wrapper
+      # Android moved from AdMob mediation to LevelPlay on 2026-12-29 (version code 14); iOS stays on AdMob.
+      levelplay_app_keys: ["2b2044f45"]
       store_fee: 0.15
       d1_target: 0.40
       d7_target: 0.15

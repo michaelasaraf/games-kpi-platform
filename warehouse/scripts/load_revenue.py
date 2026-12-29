@@ -17,6 +17,10 @@ and AdMob accounts; dbt picks each game's rows by its package_name.
   AdMob        The AdMob API mediation report (every ad source, earnings in USD). The API only
                accepts a user's OAuth sign-in: needs ADMOB_CLIENT_ID, ADMOB_CLIENT_SECRET and
                ADMOB_REFRESH_TOKEN (see docs/setup.md, "Revenue from Google Play and AdMob").
+  LevelPlay    Unity LevelPlay's reporting API (every network LevelPlay mediates, revenue in USD), for
+               the app keys listed as levelplay_app_keys in dbt_project.yml. Needs
+               LEVELPLAY_SECRET_KEY and LEVELPLAY_REFRESH_TOKEN (LevelPlay dashboard > My Account).
+               Days are UTC.
 
 A source whose settings are missing is skipped. A failing source is reported and the build goes
 on, so the rest of the dashboard still refreshes; the tables keep their last good load.
@@ -47,6 +51,9 @@ APPSTORE_BACKFILL_DAYS = 363  # Apple keeps daily reports for 365 days (counted 
 APPSTORE_LOOKBACK_DAYS = 7
 ADMOB_BACKFILL_DAYS = 365
 ADMOB_LOOKBACK_DAYS = 7  # AdMob finalises estimated earnings over a few days.
+LEVELPLAY_TABLE = "src_levelplay_daily"
+LEVELPLAY_BACKFILL_DAYS = 90
+LEVELPLAY_LOOKBACK_DAYS = 7  # networks finalise their numbers over a few days
 
 PLAY_SCHEMA = [
     bigquery.SchemaField("report_month", "STRING"),
@@ -82,6 +89,17 @@ ADMOB_SCHEMA = [
     bigquery.SchemaField("loaded_at", "TIMESTAMP"),
 ]
 
+LEVELPLAY_SCHEMA = [
+    bigquery.SchemaField("report_date", "DATE", description="UTC"),
+    bigquery.SchemaField("app_key", "STRING", description="LevelPlay app key (levelplay_app_keys in dbt_project.yml)"),
+    bigquery.SchemaField("platform", "STRING", description="android | ios"),
+    bigquery.SchemaField("country_code", "STRING"),
+    bigquery.SchemaField("ad_format", "STRING", description="rewarded | interstitial | banner | offerwall"),
+    bigquery.SchemaField("ad_source", "STRING", description="LevelPlay's network name, e.g. unityAds, facebook"),
+    bigquery.SchemaField("revenue_usd", "FLOAT"),
+    bigquery.SchemaField("impressions", "INTEGER"),
+    bigquery.SchemaField("loaded_at", "TIMESTAMP"),
+]
 
 APPSTORE_SCHEMA = [
     bigquery.SchemaField("report_date", "DATE", description="Apple's report day (Pacific Time)"),
@@ -342,6 +360,92 @@ def load_admob(bq: bigquery.Client, dataset: str) -> None:
     log(f"admob {start}..{end}: {len(rows)} rows from {len(accounts)} account(s)")
 
 
+# --- LevelPlay ------------------------------------------------------------------------------
+
+LEVELPLAY_AUTH = "https://platform.ironsrc.com/partners/publisher/auth"
+LEVELPLAY_REPORT = "https://platform.ironsrc.com/levelPlay/reporting/v1"
+LEVELPLAY_PAGE = 5000
+
+
+def levelplay_app_keys() -> list[str]:
+    import yaml  # dbt brings pyyaml
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "dbt_project.yml")
+    with open(path) as f:
+        games = yaml.safe_load(f)["vars"]["games"]
+    return sorted({str(k) for g in games for k in (g.get("levelplay_app_keys") or [])})
+
+
+def levelplay_session() -> requests.Session:
+    r = requests.get(LEVELPLAY_AUTH, timeout=30, headers={
+        "secretkey": os.environ["LEVELPLAY_SECRET_KEY"],
+        "refreshToken": os.environ["LEVELPLAY_REFRESH_TOKEN"],
+    })
+    if r.status_code != 200:
+        raise RuntimeError(f"LevelPlay sign-in failed ({r.status_code}): {r.text[:300]}")
+    s = requests.Session()
+    s.headers["Authorization"] = "Bearer " + r.text.strip().strip('"')
+    return s
+
+
+def first(row: dict, *names: str):
+    for n in names:
+        if row.get(n) not in (None, ""):
+            return row[n]
+    return None
+
+
+def levelplay_row(x: dict, app_key: str, now: str) -> dict:
+    fmt = (first(x, "adFormat", "adUnits") or "").lower().replace(" ", "_") or None
+    return {
+        "report_date": str(first(x, "date", "day"))[:10],
+        "app_key": app_key,
+        "platform": (first(x, "platform") or "").lower() or None,
+        "country_code": first(x, "countryCode", "country"),
+        "ad_format": {"rewarded_video": "rewarded"}.get(fmt, fmt),
+        "ad_source": first(x, "networkName", "adNetwork", "providerName"),
+        "revenue_usd": float(first(x, "revenue") or 0),
+        "impressions": int(first(x, "impressions") or 0),
+        "loaded_at": now,
+    }
+
+
+def levelplay_rows(s: requests.Session, app_key: str, start: dt.date, end: dt.date, now: str) -> list[dict]:
+    rows, page = [], 1
+    while True:
+        r = s.get(LEVELPLAY_REPORT, timeout=120, params={
+            "startDate": start.isoformat(), "endDate": end.isoformat(), "appKey": app_key,
+            "breakdowns": "date,platform,country,adFormat,adNetwork",
+            "metrics": "revenue,impressions",
+            "page": page, "resultsPerPage": LEVELPLAY_PAGE,
+        })
+        if r.status_code != 200:
+            raise RuntimeError(f"LevelPlay report for app {app_key} failed ({r.status_code}): {r.text[:300]}")
+        body = r.json()
+        data = body.get("data", []) if isinstance(body, dict) else body
+        rows += [levelplay_row(x, app_key, now) for x in data]
+        total = body.get("totalResults") if isinstance(body, dict) else None
+        if not data or total is None or page * LEVELPLAY_PAGE >= int(total):
+            return rows
+        page += 1
+
+
+def load_levelplay(bq: bigquery.Client, dataset: str, app_keys: list[str]) -> None:
+    table_id = ensure_table(bq, dataset, LEVELPLAY_TABLE, LEVELPLAY_SCHEMA, "report_date")
+    s = levelplay_session()
+    end = dt.datetime.now(dt.timezone.utc).date()
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    for app_key in app_keys:
+        key = [bigquery.ScalarQueryParameter("k", "STRING", app_key)]
+        loaded = [x.d for x in bq.query(f"select max(report_date) as d from `{table_id}` where app_key = @k",
+                                        job_config=bigquery.QueryJobConfig(query_parameters=key)).result()][0]
+        start = end - dt.timedelta(days=LEVELPLAY_LOOKBACK_DAYS if loaded else LEVELPLAY_BACKFILL_DAYS)
+        rows = levelplay_rows(s, app_key, start, end, now)
+        replace_rows(bq, table_id, LEVELPLAY_SCHEMA, "app_key = @k and report_date between @s and @e",
+                     key + [bigquery.ScalarQueryParameter("s", "DATE", start),
+                            bigquery.ScalarQueryParameter("e", "DATE", end)], rows)
+        log(f"levelplay {app_key} {start}..{end}: {len(rows)} rows, ${sum(r['revenue_usd'] for r in rows):.2f}")
+
+
 # --- App Store ------------------------------------------------------------------------------
 
 ASC_API = "https://api.appstoreconnect.apple.com/v1"
@@ -554,6 +658,7 @@ def main() -> int:
     ensure_table(bq, dataset, PLAY_TABLE, PLAY_SCHEMA, "charged_ts")
     ensure_table(bq, dataset, ADMOB_TABLE, ADMOB_SCHEMA, "report_date")
     ensure_table(bq, dataset, APPSTORE_TABLE, APPSTORE_SCHEMA, "report_date")
+    ensure_table(bq, dataset, LEVELPLAY_TABLE, LEVELPLAY_SCHEMA, "report_date")
 
     failed = False
     if os.environ.get("PLAY_REPORTS_BUCKET"):
@@ -572,6 +677,17 @@ def main() -> int:
             log("admob: FAILED\n" + traceback.format_exc())
     else:
         log("admob: skipped, ADMOB_CLIENT_ID / ADMOB_CLIENT_SECRET / ADMOB_REFRESH_TOKEN are not set")
+    lp_keys = levelplay_app_keys()
+    if not lp_keys:
+        log("levelplay: skipped, no game lists levelplay_app_keys")
+    elif all(os.environ.get(k) for k in ("LEVELPLAY_SECRET_KEY", "LEVELPLAY_REFRESH_TOKEN")):
+        try:
+            load_levelplay(bq, dataset, lp_keys)
+        except Exception:  # noqa: BLE001
+            failed = True
+            log("levelplay: FAILED\n" + traceback.format_exc())
+    else:
+        log("levelplay: skipped, LEVELPLAY_SECRET_KEY / LEVELPLAY_REFRESH_TOKEN are not set")
     asc_keys = ("APPSTORE_KEY_ID", "APPSTORE_ISSUER_ID", "APPSTORE_PRIVATE_KEY", "APPSTORE_VENDOR_NUMBER")
     if all(os.environ.get(k) for k in asc_keys):
         try:

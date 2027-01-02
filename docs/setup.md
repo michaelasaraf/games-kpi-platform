@@ -158,7 +158,7 @@ Leave out `BQ_DATASET` to build into `games_kpi_dev` instead, which is the safe 
    anyone `ACCESS_JSON` allows.
 4. Send the game team the [integration guide](integration-guide.md) and check their Integration tab.
 
-## 7. Revenue from Google Play, the App Store and AdMob
+## 7. Revenue from Google Play, the App Store, AdMob and LevelPlay
 
 Games with `iap_source: play_reports` or `ad_revenue_source: admob_api` take their revenue from the
 stores, not from events. Before each build, `scripts/load_revenue.py` loads Google Play's and the App Store's
@@ -214,6 +214,21 @@ The AdMob API only accepts a user's sign-in, so this runs as you, read-only.
 
 The first run loads the last 365 days, and later runs reload the last 7. Earnings are in USD, from
 every mediated ad source. AdMob days follow the AdMob account's time zone.
+
+**Unity LevelPlay**
+
+A game (or one platform of it) mediated by LevelPlay lists its LevelPlay app key in
+`levelplay_app_keys`. Its LevelPlay revenue, from every network LevelPlay mediates, adds to the
+game's store revenue rows. A platform that moves from AdMob to LevelPlay drops out of AdMob's report
+as players update, so the two never count the same ad.
+
+1. LevelPlay dashboard → **My Account** → copy the **Secret Key** and the **Refresh Token**
+   (the Reporting API section).
+2. Set `LEVELPLAY_SECRET_KEY` and `LEVELPLAY_REFRESH_TOKEN` on the `kpi-models` service.
+
+The first run loads the last 90 days of each app key, later runs reload the last 7. Revenue is in USD,
+days are UTC. Per-player ad revenue still comes from the game's own `ad_impression` (the Games SDK
+logs one from LevelPlay's impression data, with `ad_platform` `levelplay`).
 
 If a source fails, the job logs `load_revenue` with the error, and the build keeps the last good load.
 

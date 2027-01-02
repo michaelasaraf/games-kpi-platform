@@ -1,7 +1,7 @@
 {#-
   Store revenue per game, day, platform, country, type (iap | ad), ad format, ad source and product,
   from Google Play's and the App Store's sales reports and AdMob's mediation report
-  (scripts/load_revenue.py). Only games whose config says iap_source: play_reports or
+  and Unity LevelPlay's reporting API (scripts/load_revenue.py). Only games whose config says iap_source: play_reports or
   ad_revenue_source: admob_api are included, matched by package_name (and extra_package_names,
   e.g. the game's iOS App Store id). App Store rows match a game when its package_name or one of
   its extra_package_names is the app's App Store id or its iOS bundle id.
@@ -9,14 +9,19 @@
   Play days are in the game's timezone. App Store days are Apple's report days (Pacific Time);
   gross is the customer price with tax and net is Apple's developer proceeds, both in USD. AdMob days are in the AdMob account's time zone (the API
   reports whole days only).
+  LevelPlay rows belong to the game that lists their app key in levelplay_app_keys (days are UTC);
+  they add to AdMob's: a platform that moved to LevelPlay stops appearing in AdMob's report as its
+  players update, so the two never cover the same ad.
   These are account totals with no player id: kpi_daily adds them with ua_source 'unattributed'.
 -#}
 {%- set gs = games() %}
 {%- set play_games = [] %}
 {%- set admob_games = [] %}
+{%- set levelplay_keys = [] %}
 {%- for g in gs %}
   {%- if g.get('iap_source') == 'play_reports' %}{% do play_games.append(g) %}{% endif %}
   {%- if g.get('ad_revenue_source') == 'admob_api' %}{% do admob_games.append(g) %}{% endif %}
+  {%- for k in g.get('levelplay_app_keys', []) %}{% do levelplay_keys.append((g.game_id, k)) %}{% endfor %}
 {%- endfor %}
 
 with play_games as (
@@ -42,6 +47,15 @@ admob_games as (
   {%- endfor %}
   {%- else %}
   select cast(null as string) as game_id, cast(null as string) as package_name from unnest([1]) where false
+  {%- endfor %}
+),
+
+levelplay_apps as (
+  {%- for gid, k in levelplay_keys %}
+  select '{{ gid }}' as game_id, '{{ k }}' as app_key
+  {% if not loop.last %}union all{% endif %}
+  {%- else %}
+  select cast(null as string) as game_id, cast(null as string) as app_key from unnest([1]) where false
   {%- endfor %}
 ),
 
@@ -106,12 +120,33 @@ admob as (
   join admob_games as g using (package_name)
 ),
 
+levelplay as (
+  select
+    g.game_id,
+    s.report_date as revenue_date,
+    coalesce(s.platform, 'unknown') as platform,
+    upper(s.country_code) as country_code,
+    'ad' as revenue_type,
+    case s.ad_format when 'rewarded_video' then 'rewarded' else s.ad_format end as ad_format,
+    s.ad_source,
+    cast(null as string) as product_id,
+    s.revenue_usd as gross_usd,
+    s.revenue_usd as net_usd,
+    0 as orders,
+    0 as refunds,
+    s.impressions
+  from {{ source('store', 'src_levelplay_daily') }} as s
+  join levelplay_apps as g using (app_key)
+),
+
 unioned as (
   select * from play
   union all
   select * from appstore
   union all
   select * from admob
+  union all
+  select * from levelplay
 )
 
 select

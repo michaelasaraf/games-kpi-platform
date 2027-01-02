@@ -394,13 +394,19 @@ def first(row: dict, *names: str):
     return None
 
 
+def country_code(v) -> str | None:
+    if isinstance(v, dict):  # {"code": "US", "name": "United States"} or similar
+        v = first(v, "code", "countryCode", "alpha2", "name")
+    return str(v) if v not in (None, "") else None
+
+
 def levelplay_row(x: dict, app_key: str, now: str) -> dict:
     fmt = (first(x, "adFormat", "adUnits") or "").lower().replace(" ", "_") or None
     return {
         "report_date": str(first(x, "date", "day"))[:10],
         "app_key": app_key,
         "platform": (first(x, "platform") or "").lower() or None,
-        "country_code": first(x, "countryCode", "country"),
+        "country_code": country_code(first(x, "countryCode", "country", "country_code", "countryName", "geo")),
         "ad_format": {"rewarded_video": "rewarded"}.get(fmt, fmt),
         "ad_source": first(x, "networkName", "adNetwork", "providerName"),
         "revenue_usd": float(first(x, "revenue") or 0),
@@ -422,6 +428,9 @@ def levelplay_rows(s: requests.Session, app_key: str, start: dt.date, end: dt.da
             raise RuntimeError(f"LevelPlay report for app {app_key} failed ({r.status_code}): {r.text[:300]}")
         body = r.json()
         data = body.get("data", []) if isinstance(body, dict) else body
+        if data and page == 1:
+            # The docs show no example with the country breakdown: log one row's shape (no money in the keys).
+            log(f"levelplay {app_key}: row fields {sorted(data[0])}, country value {data[0].get('country', data[0].get('countryCode'))!r}")
         rows += [levelplay_row(x, app_key, now) for x in data]
         total = body.get("totalResults") if isinstance(body, dict) else None
         if not data or total is None or page * LEVELPLAY_PAGE >= int(total):
